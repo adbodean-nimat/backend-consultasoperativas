@@ -6,6 +6,7 @@ import { CatalogReportService } from "./catalog.service.js";
 import { buildDocuments } from "./catalog.documents.js";
 import { contentHash, ReportDropbox } from "./report.dropbox.js";
 import { readCatalogConfig } from "./catalog.config.js";
+import { catalogDiagnostic, catalogFailureDiagnostic } from "./report.config.js";
 
 function row(overrides = {}) {
   return { ProductId: 1, ProductName: "Producto", Sku: "00123", Published: true, Deleted: false,
@@ -151,6 +152,39 @@ test("partial/invalid and network failures preserve last revision and cursor", a
   f.source.list = async () => { throw Object.assign(new Error("private connection details"), { code: "EACCES" }); };
   await assert.rejects(f.service().run(), error => error.detail === "REPORT_CATALOG_RUN_FAILED");
   assert.equal(f.state(), null); assert.equal(f.uploads(), 0);
+});
+
+test("diagnostic identifies the failed HTTP stage without SDK messages or secrets", async () => {
+  const f = fixture();
+  f.dropbox.metadata = async () => { throw Object.assign(new Error("Authorization: private-secret"), {
+    status: 403, response: { body: "private-secret" },
+  }); };
+  await assert.rejects(f.service({ dryRun: true }).run(), error => {
+    assert.equal(error.detail, "REPORT_CATALOG_RUN_FAILED");
+    const { location, ...diagnostic } = error.catalogDiagnostic;
+    assert.deepEqual(diagnostic, { stage: "dropbox_metadata", httpStatus: 403, kind: "Error" });
+    assert.match(location, /^catalog\.service\.js:\d+:\d+$/);
+    assert.ok(!JSON.stringify(error).includes("private-secret")); return true;
+  });
+  assert.equal(f.uploads(), 0); assert.equal(f.state(), null);
+});
+
+test("diagnostic identifies database and mismatched deployed adapter failures", async () => {
+  const database = new CatalogReportService({ repository: { async withLock() {
+    throw Object.assign(new Error("private database details"), { code: "42P01" });
+  } }, logger: { error() {} } });
+  await assert.rejects(database.run(), error => error.catalogDiagnostic.stage === "postgres_lock" && error.catalogDiagnostic.causeCode === "42P01");
+  const f = fixture(); f.dropbox.download = undefined;
+  await assert.rejects(f.service({ dryRun: true }).run(), error => error.catalogDiagnostic.stage === "dropbox_download" && error.catalogDiagnostic.kind === "TypeError");
+});
+
+test("CLI diagnostic whitelist excludes arbitrary messages, locations, codes and nested data", () => {
+  assert.deepEqual(catalogDiagnostic({ catalogDiagnostic: { stage: "private-secret", httpStatus: 403 } }), {});
+  assert.deepEqual(catalogDiagnostic({ catalogDiagnostic: { stage: "ews_list", httpStatus: "private-secret", causeCode: "private-secret", kind: "private-secret", location: "private-secret", message: "private-secret" } }), { catalogDiagnostic: { stage: "ews_list" } });
+  const error = { name: "TypeError", cause: { code: "ECONNRESET" }, stack: "private-secret\n at fn (/private-secret/catalog.service.js:12:4)" };
+  const value = catalogFailureDiagnostic(error, "catalog_prepare");
+  assert.deepEqual(value, { catalogDiagnostic: { stage: "catalog_prepare", kind: "TypeError", causeCode: "ECONNRESET", location: "catalog.service.js:12:4" } });
+  assert.equal(JSON.stringify(value).includes("private-secret"), false);
 });
 
 test("lost upload response reconciles hash without a second upload", async () => {

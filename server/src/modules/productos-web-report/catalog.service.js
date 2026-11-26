@@ -4,7 +4,7 @@ import { readCompleteReport, utcDate, CATALOG_PATH } from "./catalog.report.js";
 import { buildDocuments } from "./catalog.documents.js";
 import { commercialProjection } from "./catalog.commercial.js";
 import { contentHash, retry } from "./report.dropbox.js";
-import { fault } from "./report.config.js";
+import { fault, catalogFailureDiagnostic } from "./report.config.js";
 
 const digest = v => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const summarize = value => ({ rows: value.documents.length, warnings: value.warnings.length,
@@ -47,17 +47,19 @@ export class CatalogReportService {
   async run() {
     if (this.running) return { skipped: "running" };
     this.running = true;
+    let stage = "postgres_lock";
+    const step = async (name, operation) => { stage = name; return operation(); };
     try {
       return await this.repository.withLock(async store => {
         const c = this.catalogConfig;
         if (c.path !== CATALOG_PATH) throw fault("REPORT_CATALOG_DESTINATION_MISMATCH");
         if (!c.dryRun && !c.writerConfirmed) throw fault("REPORT_CATALOG_WRITER_NOT_CONFIRMED");
-        const root = await store.load() || {};
+        const root = await step("state_load", () => store.load()) || {};
         const binding = digest([c.path, c.filename, c.categoriesPath, this.config.endpoint, this.config.mailbox, this.config.folder, this.config.sender, this.config.subject, "catalog-v1"]);
         const state = root.catalog || { binding, cursor: null, processed: {} };
         if (state.binding !== binding) throw fault("REPORT_CATALOG_BINDING_MISMATCH");
-        const save = async () => { if (!c.dryRun) { root.catalog = state; await store.save(root); } };
-        const remote = await this.dropbox.metadata(c.path);
+        const save = async () => { if (!c.dryRun) { root.catalog = state; await step("state_save", () => store.save(root)); } };
+        const remote = await step("dropbox_metadata", () => this.dropbox.metadata(c.path));
         if (state.pending) {
           if (c.dryRun) throw fault("REPORT_PENDING_REQUIRES_RECOVERY");
           if (remote.content_hash === state.pending.hash) {
@@ -65,7 +67,8 @@ export class CatalogReportService {
           } else if (remote.rev !== state.pending.rev) throw fault("REPORT_DROPBOX_CONFLICT");
         }
         if (remote.rev !== (state.rev || c.initialRev) && !c.dryRun) throw fault("REPORT_DROPBOX_CONFLICT");
-        const baselineBytes = await this.dropbox.download(c.path, remote.rev);
+        const baselineBytes = await step("dropbox_download", () => this.dropbox.download(c.path, remote.rev));
+        stage = "baseline_validate";
         let baseline;
         try { baseline = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(baselineBytes)); }
         catch { throw fault("REPORT_CATALOG_BASELINE_INVALID"); }
@@ -84,7 +87,7 @@ export class CatalogReportService {
         let cursor = state.cursor, pages = 0;
         const messages = [], cursors = new Set();
         do {
-          const page = await retry(() => this.source.list({ cursor, mailbox: this.config.mailbox, folder: this.config.folder }));
+          const page = await step("ews_list", () => retry(() => this.source.list({ cursor, mailbox: this.config.mailbox, folder: this.config.folder })));
           if (!page || !Array.isArray(page.messages) || typeof page.cursor !== "string" || typeof page.hasMore !== "boolean" || cursors.has(page.cursor)) throw fault("REPORT_SOURCE_PAGE_INVALID");
           cursors.add(page.cursor); messages.push(...page.messages); cursor = page.cursor;
           if (++pages > 1000 || messages.length > 50000) throw fault("REPORT_SOURCE_LIMIT");
@@ -102,7 +105,8 @@ export class CatalogReportService {
           // Content must still pass the independent ExportadoUtc comparison.
           if (!state.pending && utcDate(message.reportAt) < watermark) { results.push({ key, status: "out_of_order" }); continue; }
           if (!Number.isSafeInteger(attachment.size) || attachment.size <= 0 || attachment.size > this.config.maxBytes) throw fault("REPORT_ATTACHMENT_SIZE");
-          const bytes = await retry(() => this.source.download({ messageId: message.id, attachmentId: attachment.id, maxBytes: this.config.maxBytes }));
+          const bytes = await step("ews_download", () => retry(() => this.source.download({ messageId: message.id, attachmentId: attachment.id, maxBytes: this.config.maxBytes })));
+          stage = "report_validate";
           let report;
           try { report = readCompleteReport(bytes, c); }
           catch (error) {
@@ -134,9 +138,9 @@ export class CatalogReportService {
         }
         if (selected) {
           if (candidates.some(v => v.report.exportedAt === selected.report.exportedAt && v.report.sourceHash !== selected.report.sourceHash)) throw fault("REPORT_CATALOG_SAME_DATE_CONFLICT");
-          const categoryMeta = await this.dropbox.metadata(c.categoriesPath);
-          const categoryBuffer = await this.dropbox.download(c.categoriesPath, categoryMeta.rev, this.config.maxBytes);
-          const output = await this.prepare(selected.bytes, baseline, categoryBuffer, c);
+          const categoryMeta = await step("categories_metadata", () => this.dropbox.metadata(c.categoriesPath));
+          const categoryBuffer = await step("categories_download", () => this.dropbox.download(c.categoriesPath, categoryMeta.rev, this.config.maxBytes));
+          const output = await step("catalog_prepare", () => this.prepare(selected.bytes, baseline, categoryBuffer, c));
           this.logger.info("[productos-web-report]", { event: "catalog_validated", ...summarize(output), exportado_utc: output.report.exportedAt });
           if (c.dryRun) {
             results.push({ key: selected.key, status: "validated", ...summarize(output), exportado_utc: output.report.exportedAt, sourceHash: output.report.sourceHash, contentHash: output.contentHash });
@@ -146,15 +150,15 @@ export class CatalogReportService {
               exportedAt: output.report.exportedAt, rev: remote.rev, rows: output.documents.length,
               sourceIds: [...output.report.ids.keys()] };
             await save();
-            const backupPath = await this.dropbox.backupCatalog(baselineBytes, remote.rev);
+            const backupPath = await step("dropbox_backup", () => this.dropbox.backupCatalog(baselineBytes, remote.rev));
             const uploaded = await retry(async () => {
               store.guard();
-              const current = await this.dropbox.metadata(c.path);
+              const current = await step("dropbox_metadata", () => this.dropbox.metadata(c.path));
               if (current.content_hash === state.pending.hash) return current;
               if (current.rev !== state.pending.rev) throw fault("REPORT_DROPBOX_CONFLICT");
-              const categoryNow = await this.dropbox.metadata(c.categoriesPath);
+              const categoryNow = await step("categories_metadata", () => this.dropbox.metadata(c.categoriesPath));
               if (categoryNow.rev !== categoryMeta.rev) throw fault("REPORT_CATALOG_CATEGORIES_CHANGED");
-              return this.dropbox.upload(c.path, output.bytes, current.rev);
+              return step("dropbox_upload", () => this.dropbox.upload(c.path, output.bytes, current.rev));
             });
             if (!uploaded.rev || uploaded.content_hash !== output.contentHash) throw fault("REPORT_UPLOAD_INTEGRITY");
             const previousRev = state.pending.rev;
@@ -172,8 +176,9 @@ export class CatalogReportService {
       });
     } catch (error) {
       const detail = /^(REPORT_[A-Z0-9_]+|EWS_[A-Z0-9_]+|Error[A-Za-z]+)$/.test(error?.code || "") ? error.code : "REPORT_CATALOG_RUN_FAILED";
-      this.logger.error("[productos-web-report]", { code: detail });
-      throw Object.assign(fault("REPORT_RUN_FAILED"), { detail });
+      const diagnostic = catalogFailureDiagnostic(error, stage);
+      this.logger.error("[productos-web-report]", { code: detail, ...diagnostic });
+      throw Object.assign(fault("REPORT_RUN_FAILED"), { detail, ...diagnostic });
     } finally { this.running = false; }
   }
   commit(state, rev) {
