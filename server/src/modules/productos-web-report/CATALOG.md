@@ -94,6 +94,18 @@ Un escritor externo o categorías cambiadas durante la preparación detienen la
 publicación. Si una caída deja intención pendiente, se recupera antes de pasar a
 una exportación nueva. El historial de respaldos no se poda automáticamente.
 
+Si un escritor anterior quitó exportado_utc de TODOS los documentos, el dry-run
+puede preparar la reparación y devuelve bootstrapRequired=true, baselineRevision
+y sourceHash. Sólo para esa inicialización sin fecha, publicar requiere además
+PRODUCTOS_WEB_CATALOG_INITIAL_SOURCE_HASH con el sourceHash exacto del XLSX
+revisado. INITIAL_REV debe coincidir con baselineRevision actual. Si llegó otro
+reporte después, falla y debe revisarse otro dry-run. No se usa la fecha de subida
+como fecha de origen. Primero detener el escritor que causó la pérdida.
+
+El adaptador Fetch admite tanto Response.buffer() de SDK Dropbox antiguos como
+arrayBuffer() de versiones recientes. No requiere parchear node_modules ni
+desactivar TLS. Los límites y la validación de revisión/hash se mantienen.
+
 ## Prueba manual offline y compatibilidad real
 
 `catalog:prepare` no crea clientes EWS/Dropbox ni se conecta a PostgreSQL o

@@ -78,8 +78,13 @@ export class CatalogReportService {
         // The manual legacy enrichment left some documents without commercial
         // fields. Bootstrap permits those missing dates only under an explicitly
         // reviewed initial revision; once owned, every document must carry origin.
-        if (dates.size !== 1 || (state.rev && missingDates)) throw fault("REPORT_CATALOG_BASELINE_DATE_INVALID");
-        const baselineDate = [...dates][0];
+        if (dates.size > 1 || (state.rev && missingDates)) throw fault("REPORT_CATALOG_BASELINE_DATE_INVALID");
+        const bootstrapRequired = dates.size === 0;
+        // A legacy writer can remove every origin date. Dry-run may prepare a
+        // repair; publication must pin BOTH the reviewed revision and the exact
+        // reviewed source XLSX hash. Never substitute server_modified for origin.
+        if (bootstrapRequired && !c.dryRun && !c.initialSourceHash) throw fault("REPORT_CATALOG_BOOTSTRAP_REQUIRED");
+        const baselineDate = [...dates][0] || "1970-01-01T00:00:00.000Z";
         const watermark = state.exportedAt || baselineDate;
         if (state.exportedAt && state.exportedAt !== baselineDate) throw fault("REPORT_CATALOG_REMOTE_DATE_CONFLICT");
         // Bootstrap enumerates the folder independently of the legacy Excel
@@ -137,6 +142,7 @@ export class CatalogReportService {
           if (!selected) throw fault("REPORT_PENDING_NOT_REPLAYED");
         }
         if (selected) {
+          if (bootstrapRequired && !c.dryRun && selected.report.sourceHash !== c.initialSourceHash) throw fault("REPORT_CATALOG_BOOTSTRAP_SOURCE_MISMATCH");
           if (candidates.some(v => v.report.exportedAt === selected.report.exportedAt && v.report.sourceHash !== selected.report.sourceHash)) throw fault("REPORT_CATALOG_SAME_DATE_CONFLICT");
           const categoryMeta = await step("categories_metadata", () => this.dropbox.metadata(c.categoriesPath));
           const categoryBuffer = await step("categories_download", () => this.dropbox.download(c.categoriesPath, categoryMeta.rev, this.config.maxBytes));
@@ -172,7 +178,7 @@ export class CatalogReportService {
         if (!selected || candidates[0] === selected) state.cursor = cursor;
         await save();
         this.logger.info("[productos-web-report]", { dryRun: c.dryRun, catalog: true, instance: process.env.NODE_APP_INSTANCE || "single", results });
-        return { dryRun: c.dryRun, catalog: true, results };
+        return { dryRun: c.dryRun, catalog: true, baselineRevision: remote.rev, bootstrapRequired, results };
       });
     } catch (error) {
       const detail = /^(REPORT_[A-Z0-9_]+|EWS_[A-Z0-9_]+|Error[A-Za-z]+)$/.test(error?.code || "") ? error.code : "REPORT_CATALOG_RUN_FAILED";

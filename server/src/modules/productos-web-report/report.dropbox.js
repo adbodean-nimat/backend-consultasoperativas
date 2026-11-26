@@ -23,6 +23,21 @@ export async function retry(operation, { sleep = delay, attempts = 4 } = {}) {
   }
 }
 
+export function dropboxFetch(fetchImpl = globalThis.fetch) {
+  return async (url, options) => {
+    const response = await fetchImpl(url, { ...options, redirect: "error", signal: AbortSignal.timeout(30000) });
+    // Dropbox SDK 10.34 uses the node-fetch-only Response.buffer() on download.
+    // Newer SDK versions use arrayBuffer(). Supply the former on our native
+    // Fetch response without changing authentication, TLS or the installed SDK.
+    if (typeof response.buffer !== "function") {
+      Object.defineProperty(response, "buffer", {
+        value: async () => Buffer.from(await response.arrayBuffer()),
+      });
+    }
+    return response;
+  };
+}
+
 // Reuses the existing Dropbox app, offline authorization and installed SDK.
 // Does not import the product conversion scripts (which configure unrelated outputs).
 export class ReportDropbox {
@@ -31,7 +46,7 @@ export class ReportDropbox {
     this.client = client || new Dropbox({
       clientId: env.DROPBOX_APP_KEY, clientSecret: env.DROPBOX_APP_SECRET,
       refreshToken: env.DROPBOX_REFRESH_TOKEN,
-      fetch: (url, options) => fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(30000) }),
+      fetch: dropboxFetch(),
     });
   }
   async metadata(path) {

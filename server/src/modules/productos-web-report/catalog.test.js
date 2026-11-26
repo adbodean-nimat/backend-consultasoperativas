@@ -4,7 +4,7 @@ import xlsx from "xlsx";
 import { readCompleteReport, reconcileBaseline, CATALOG_PATH, COMPLETE_COLUMNS } from "./catalog.report.js";
 import { CatalogReportService } from "./catalog.service.js";
 import { buildDocuments } from "./catalog.documents.js";
-import { contentHash, ReportDropbox } from "./report.dropbox.js";
+import { contentHash, ReportDropbox, dropboxFetch } from "./report.dropbox.js";
 import { readCatalogConfig } from "./catalog.config.js";
 import { catalogDiagnostic, catalogFailureDiagnostic } from "./report.config.js";
 
@@ -134,8 +134,19 @@ test("reviewed bootstrap may repair missing legacy origin fields but cannot acce
   f.setBaseline(partial);
   assert.equal((await f.service({ dryRun: true }).run()).results[0].status, "validated");
   f.setBaseline(partial.map(d => ({ ...d, metadata: { ...d.metadata, exportado_utc: undefined } })));
-  await assert.rejects(f.service().run(), error => error.detail === "REPORT_CATALOG_BASELINE_DATE_INVALID");
+  await assert.rejects(f.service().run(), error => error.detail === "REPORT_CATALOG_BOOTSTRAP_REQUIRED");
   assert.equal(f.uploads(), 0);
+});
+
+test("undated legacy catalog requires exact reviewed source hash and revision to bootstrap", async () => {
+  const f = fixture();
+  f.setBaseline(baseline().map(d => ({ ...d, metadata: { ...d.metadata, exportado_utc: undefined } })));
+  const dry = await f.service({ dryRun: true }).run();
+  assert.equal(dry.bootstrapRequired, true); assert.equal(dry.baselineRevision, "r1");
+  assert.equal(f.uploads(), 0); assert.equal(f.state(), null);
+  await assert.rejects(f.service({ initialSourceHash: "f".repeat(64) }).run(), error => error.detail === "REPORT_CATALOG_BOOTSTRAP_SOURCE_MISMATCH");
+  await f.service({ initialSourceHash: dry.results[0].sourceHash }).run();
+  assert.equal(f.uploads(), 1); assert.equal(f.state().catalog.exportedAt, "2020-01-02T00:00:00.000Z");
 });
 
 test("old attachment resent with fresh email date cannot replace a newer origin export", async () => {
@@ -248,6 +259,30 @@ test("pinned Dropbox downloads reject mismatched revision/hash/size", async () =
   await assert.rejects(d.download(CATALOG_PATH, "r2"), /REMOTE_INVALID/);
   metadata.content_hash = "bad";
   await assert.rejects(d.download(CATALOG_PATH, "r1"), /DOWNLOAD_INTEGRITY/);
+});
+
+test("native Fetch adapter supports legacy SDK buffer and current SDK arrayBuffer", async () => {
+  const bytes = Buffer.from([0, 255, 128, 65]);
+  const fetch = dropboxFetch(async (url, options) => {
+    assert.equal(options.redirect, "error");
+    assert.ok(options.signal instanceof AbortSignal);
+    assert.equal(options.headers.Authorization, "Bearer private-test-token");
+    return new Response(bytes, { headers: { "dropbox-api-result": JSON.stringify({ rev: "r1" }) } });
+  });
+  const options = { headers: { Authorization: "Bearer private-test-token" } };
+  const legacy = await fetch("https://content.dropboxapi.com/2/files/download", options);
+  assert.deepEqual(await legacy.buffer(), bytes);
+  assert.equal(JSON.parse(legacy.headers.get("dropbox-api-result")).rev, "r1");
+  const current = await fetch("https://content.dropboxapi.com/2/files/download", options);
+  assert.deepEqual(Buffer.from(await current.arrayBuffer()), bytes);
+});
+
+test("Fetch adapter preserves existing buffer support and rejects redirects/network failures", async () => {
+  const buffer = async () => Buffer.from("existing");
+  const legacy = await dropboxFetch(async () => ({ buffer }))("https://example.test", {});
+  assert.equal(legacy.buffer, buffer);
+  const failed = dropboxFetch(async () => { throw Object.assign(new TypeError("private diagnostics"), { cause: { code: "ECONNRESET" } }); });
+  await assert.rejects(failed("https://example.test", {}), error => error.cause.code === "ECONNRESET");
 });
 
 test("config fixes the Dropbox target and requires explicit writer review", () => {
