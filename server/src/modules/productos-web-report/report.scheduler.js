@@ -4,12 +4,17 @@ import { createExchangeSource } from "./report.exchange.js";
 import { ReportService } from "./report.service.js";
 import { ReportRepository } from "./report.repository.js";
 import { ReportDropbox } from "./report.dropbox.js";
+import { CatalogReportService } from "./catalog.service.js";
+import { readCatalogConfig } from "./catalog.config.js";
 
 export async function buildService(env = process.env) {
   if (env.NODE_TLS_REJECT_UNAUTHORIZED === "0") throw fault("REPORT_TLS_REQUIRED");
   const config = readConfig(env);
-  const source = createExchangeSource(config, { env });
+  const catalogConfig = env.PRODUCTOS_WEB_CATALOG_ENABLED === "true" ? readCatalogConfig(env) : null;
+  const source = createExchangeSource(catalogConfig ? { ...config, filename: catalogConfig.filename } : config, { env });
   const { pool } = await import("../../../dboperacion_pg.js");
+  if (catalogConfig) return new CatalogReportService({ config, catalogConfig, source,
+    repository: new ReportRepository(pool), dropbox: new ReportDropbox({ env }) });
   return new ReportService({ config, source, repository: new ReportRepository(pool),
     dropbox: config.dryRun ? null : new ReportDropbox({ env }) });
 }
@@ -24,5 +29,8 @@ export async function startReportScheduler(env = process.env) {
     timezone: "America/Argentina/Buenos_Aires", noOverlap: true, name: "productos-web-report",
   });
   task.start();
+  console.info("[productos-web-report]", { event: "scheduler_started", instance: env.NODE_APP_INSTANCE || "single",
+    cron: expression, timezone: "America/Argentina/Buenos_Aires", catalog: env.PRODUCTOS_WEB_CATALOG_ENABLED === "true",
+    dryRun: env.PRODUCTOS_WEB_DRY_RUN !== "false" });
   return task;
 }

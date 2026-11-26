@@ -1,5 +1,10 @@
 # Productos Web II: Exchange → validación XLSX → Dropbox
 
+La ampliación para generar `/NIMAT/V2/productos.json` desde el mismo cron se
+documenta en [CATALOG.md](./CATALOG.md). Se activa mediante
+PRODUCTOS_WEB_CATALOG_ENABLED; las instrucciones siguientes describen el modo
+anterior de recepción del Excel de URLs, que sigue disponible con ese flag apagado.
+
 El adaptador EWS/NTLM está implementado y el validador se verificó contra el
 Reporte2.xlsx real aportado por el usuario. El scheduler permanece desactivado.
 Desde este workspace no se ejecutaron migraciones, conexiones EWS ni cargas a

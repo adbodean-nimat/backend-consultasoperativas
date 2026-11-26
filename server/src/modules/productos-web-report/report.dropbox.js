@@ -37,6 +37,36 @@ export class ReportDropbox {
   async metadata(path) {
     return retry(async () => (await this.client.filesGetMetadata({ path })).result);
   }
+  async download(path, revision, maxBytes = 40 * 1024 * 1024) {
+    const metadata = await this.metadata(path);
+    if (metadata[".tag"] !== "file" || metadata.rev !== revision || !metadata.size || metadata.size > maxBytes) throw fault("REPORT_CATALOG_REMOTE_INVALID");
+    const result = await retry(async () => (await this.client.filesDownload({ path, rev: revision })).result);
+    const bytes = Buffer.from(result.fileBinary || []);
+    if (result.rev !== revision || result.id !== metadata.id || bytes.length !== metadata.size || contentHash(bytes) !== metadata.content_hash) throw fault("REPORT_CATALOG_DOWNLOAD_INTEGRITY");
+    return bytes;
+  }
+  async backupCatalog(bytes, revision) {
+    if (!/^[a-zA-Z0-9]+$/.test(revision)) throw fault("REPORT_CATALOG_REV_INVALID");
+    const folder = "/NIMAT/V2/history";
+    try { await retry(() => this.client.filesCreateFolderV2({ path: folder, autorename: false })); }
+    catch (error) {
+      if (error.status !== 409 || (await this.metadata(folder))[".tag"] !== "folder") throw error;
+    }
+    const path = `${folder}/productos.${revision}.json`, hash = contentHash(bytes);
+    const result = await retry(async () => {
+      try {
+        return (await this.client.filesUpload({ path, contents: bytes, mode: { ".tag": "add" },
+          autorename: false, strict_conflict: true, mute: true })).result;
+      } catch (error) {
+        // Includes a lost upload response followed by an add conflict. Never
+        // replace an existing backup, even when it has the expected name.
+        if (error.status !== 409) throw error;
+        return this.metadata(path);
+      }
+    });
+    if (!result.rev || result.content_hash !== hash || result.size !== bytes.length) throw fault("REPORT_CATALOG_BACKUP_INTEGRITY");
+    return path;
+  }
   async upload(path, buffer, rev) {
     // Retry/reconcile in service: an interrupted upload may already have committed.
     return (await this.client.filesUpload({ path, contents: buffer,

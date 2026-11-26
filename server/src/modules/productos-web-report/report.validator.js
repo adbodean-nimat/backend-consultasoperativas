@@ -54,10 +54,19 @@ function inspectZip(buffer) {
   if (pos !== end || !workbookType || !names.has("xl/workbook.xml") || [...names].some(n => /vbaProject|externalLinks/i.test(n))) throw fault("REPORT_NOT_XLSX");
 }
 
+export function validateXlsxContainer(buffer, maxBytes = 20 * 1024 * 1024) {
+  try {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 22 || buffer.length > maxBytes || buffer.readUInt32LE(0) !== 0x04034b50) throw fault("REPORT_SIZE_OR_FORMAT");
+    inspectZip(buffer);
+  } catch (error) {
+    if (error.code?.startsWith("REPORT_")) throw error;
+    throw fault("REPORT_XLSX_UNREADABLE");
+  }
+}
+
 export function validateReport(buffer, config) {
   try {
-    if (!Buffer.isBuffer(buffer) || buffer.length < 22 || buffer.length > config.maxBytes || buffer.readUInt32LE(0) !== 0x04034b50) throw fault("REPORT_SIZE_OR_FORMAT");
-    inspectZip(buffer);
+    validateXlsxContainer(buffer, config.maxBytes);
     const book = xlsx.read(buffer, { type: "buffer", cellFormula: true, bookVBA: true });
     const sheet = book.Sheets[config.sheet];
     if (!sheet || book.vbaraw) throw fault("REPORT_SHEET_INVALID");

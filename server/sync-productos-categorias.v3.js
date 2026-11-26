@@ -1031,6 +1031,10 @@ function crearIndicesCategorias(productos, arbolCategorias) {
 }
 
 export async function sincronizarCompletoV3() {
+  if (process.env.PRODUCTOS_WEB_CATALOG_ENABLED === "true") {
+    console.info("[productos-web-report]", { code: "REPORT_LEGACY_CATALOG_WRITER_DISABLED" });
+    return { updated: false, reason: "exchange_catalog_owner" };
+  }
   try {
     console.log("🚀 Iniciando sincronización completa...\n");
     const token = await ensureAccessToken();

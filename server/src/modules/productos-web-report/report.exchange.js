@@ -5,13 +5,13 @@ import { fault, attachmentDiagnostic } from "./report.config.js";
 const WORKER = fileURLToPath(new URL("./ews_worker.py", import.meta.url));
 const MAX_OUTPUT = 30 * 1024 * 1024;
 
-export function runExchangeWorker(python, request, { spawnProcess = spawn, timeoutMs = 120000 } = {}) {
+export function runExchangeWorker(python, request, { spawnProcess = spawn, timeoutMs = 120000, workerPath = WORKER } = {}) {
   return new Promise((resolve, reject) => {
     // Explicit credentials go through stdin, never command-line arguments or logs.
     const env = Object.fromEntries(["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "LANG", "LC_ALL", "HOME", "USERPROFILE"]
       .filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
     Object.assign(env, { PYTHONDONTWRITEBYTECODE: "1", PYTHONNOUSERSITE: "1", LM_COMPAT_LEVEL: "3" });
-    const child = spawnProcess(python, ["-B", WORKER], { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env });
+    const child = spawnProcess(python, ["-B", workerPath], { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env });
     let chunks = [], bytes = 0, settled = false;
     const finish = (error, value) => {
       if (settled) return;
@@ -40,7 +40,7 @@ export function runExchangeWorker(python, request, { spawnProcess = spawn, timeo
       try { result = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
       catch { finish(fault("REPORT_EXCHANGE_RESPONSE_INVALID")); return; }
       if (code !== 0 || result.ok !== true) {
-        const safeCode = typeof result.code === "string" && /^(EWS_[A-Z0-9_]{1,80}|Error[A-Za-z]{1,70})$/.test(result.code) ? result.code : "REPORT_EXCHANGE_FAILED";
+        const safeCode = typeof result.code === "string" && /^(EWS_[A-Z0-9_]{1,80}|REPORT_CATALOG_[A-Z0-9_]{1,80}|Error[A-Za-z]{1,70})$/.test(result.code) ? result.code : "REPORT_EXCHANGE_FAILED";
         const error = fault(safeCode);
         if (safeCode === "EWS_ATTACHMENT_INCOMPLETE") Object.assign(error, attachmentDiagnostic(result));
         if (result.retryable === true) error.status = result.status === 429 ? 429 : 503;
