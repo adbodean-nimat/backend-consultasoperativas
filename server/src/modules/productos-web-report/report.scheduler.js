@@ -11,7 +11,8 @@ export async function buildService(env = process.env) {
   if (env.NODE_TLS_REJECT_UNAUTHORIZED === "0") throw fault("REPORT_TLS_REQUIRED");
   const config = readConfig(env);
   const catalogConfig = env.PRODUCTOS_WEB_CATALOG_ENABLED === "true" ? readCatalogConfig(env) : null;
-  const source = createExchangeSource(catalogConfig ? { ...config, filename: catalogConfig.filename } : config, { env });
+  const source = createExchangeSource(catalogConfig ? { ...config, filename: catalogConfig.filename,
+    subjects: catalogConfig.subjects, datedAttachmentPrefix: catalogConfig.datedAttachmentPrefix } : config, { env });
   const { pool } = await import("../../../dboperacion_pg.js");
   if (catalogConfig) return new CatalogReportService({ config, catalogConfig, source,
     repository: new ReportRepository(pool), dropbox: new ReportDropbox({ env }) });

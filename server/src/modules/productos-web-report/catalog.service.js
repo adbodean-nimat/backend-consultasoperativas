@@ -5,6 +5,7 @@ import { buildDocuments } from "./catalog.documents.js";
 import { commercialProjection } from "./catalog.commercial.js";
 import { contentHash, retry } from "./report.dropbox.js";
 import { fault, catalogFailureDiagnostic } from "./report.config.js";
+import { catalogSubjects, catalogAttachmentMatches } from "./catalog.selectors.js";
 
 const digest = v => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const summarize = value => ({ rows: value.documents.length, warnings: value.warnings.length,
@@ -89,7 +90,14 @@ export class CatalogReportService {
         if (state.exportedAt && state.exportedAt !== baselineDate) throw fault("REPORT_CATALOG_REMOTE_DATE_CONFLICT");
         // Bootstrap enumerates the folder independently of the legacy Excel
         // cursor, so switching format cannot silently miss already seen mail.
-        let cursor = state.cursor, pages = 0;
+        const subjects = catalogSubjects(c, this.config.subject);
+        const selectorSignature = digest([subjects, c.filename, c.datedAttachmentPrefix || ""]);
+        // One read-only rescan after changing selectors recovers messages that
+        // an older worker already observed and filtered out. Preserve all prior
+        // processed keys, dates, revisions, source IDs and pending intent.
+        const rescan = state.cursorSelectors !== selectorSignature;
+        let cursor = rescan ? null : state.cursor, pages = 0;
+        if (rescan) this.logger.info("[productos-web-report]", { event: "catalog_selector_rescan", instance: process.env.NODE_APP_INSTANCE || "single", dryRun: c.dryRun });
         const messages = [], cursors = new Set();
         do {
           const page = await step("ews_list", () => retry(() => this.source.list({ cursor, mailbox: this.config.mailbox, folder: this.config.folder })));
@@ -100,8 +108,8 @@ export class CatalogReportService {
         } while (true);
         const results = [], candidates = [], dateHashes = new Map();
         for (const message of messages) {
-          if (String(message.sender).toLowerCase() !== this.config.sender || message.subject !== this.config.subject) continue;
-          const attachments = message.attachments?.filter(a => a.name === c.filename && !a.inline) || [];
+          if (String(message.sender).toLowerCase() !== this.config.sender || !subjects.includes(message.subject)) continue;
+          const attachments = message.attachments?.filter(a => catalogAttachmentMatches(a.name, c) && !a.inline) || [];
           if (!attachments.length) continue;
           if (attachments.length !== 1 || !message.id || !attachments[0].id) throw fault("REPORT_ATTACHMENT_AMBIGUOUS");
           const attachment = attachments[0], key = digest([message.id, attachment.id]);
@@ -175,7 +183,7 @@ export class CatalogReportService {
         // If recovering an older pending upload, replay the page on the next
         // tick so a newer candidate in that same page is never lost.
         if (state.pending) throw fault("REPORT_PENDING_NOT_REPLAYED");
-        if (!selected || candidates[0] === selected) state.cursor = cursor;
+        if (!selected || candidates[0] === selected) { state.cursor = cursor; state.cursorSelectors = selectorSignature; }
         await save();
         this.logger.info("[productos-web-report]", { dryRun: c.dryRun, catalog: true, instance: process.env.NODE_APP_INSTANCE || "single", results });
         return { dryRun: c.dryRun, catalog: true, baselineRevision: remote.rev, bootstrapRequired, results };

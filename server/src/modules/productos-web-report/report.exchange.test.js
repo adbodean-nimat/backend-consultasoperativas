@@ -85,6 +85,17 @@ test("source requires confirmed ordering and explicit private credentials", () =
   assert.throws(() => createExchangeSource({ ...config, freshReportPerMessageConfirmed: false }, { env }), /ORDERING_NOT_CONFIRMED/);
   assert.throws(() => createExchangeSource(config, { env: { ...env, PRODUCTOS_WEB_EXCHANGE_PASSWORD: "" } }), /MISSING_PRODUCTOS_WEB_EXCHANGE_PASSWORD/);
 });
+
+test("source passes explicit subject aliases and dated attachment prefix to EWS worker", async () => {
+  let request;
+  const source = createExchangeSource({ ...config, subjects: ["Reporte2", "Productos Web II"], datedAttachmentPrefix: "Productos Web II_" }, {
+    env, runner: async (_python, input) => { request = input; return { messages: [], cursor: "next", hasMore: false }; },
+  });
+  await source.list({ cursor: "existing", mailbox: config.mailbox, folder: config.folder });
+  assert.deepEqual(request.config.subjects, ["Reporte2", "Productos Web II"]);
+  assert.equal(request.config.datedAttachmentPrefix, "Productos Web II_");
+  assert.equal(request.cursor, "existing");
+});
 test("source rejects malformed attachment transport and caps decoded bytes", async () => {
   for (const base64 of ["??", "YWJj\n", "YWJj====", Buffer.alloc(11).toString("base64")]) {
     const source = createExchangeSource(config, { env, runner: async () => ({ base64, byteLength: Buffer.from(base64, "base64").length }) });

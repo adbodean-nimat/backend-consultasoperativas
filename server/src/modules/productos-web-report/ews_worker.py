@@ -4,6 +4,7 @@ from datetime import datetime, timezone, timedelta
 import hashlib
 import json
 import os
+import re
 import sys
 from xml.sax.saxutils import escape, quoteattr
 from ews_probe import (NS, ProbeError, call, envelope, get_folder, folder_xml,
@@ -30,14 +31,30 @@ def read_metadata(session, config, item_id):
     return messages[0]
 
 
+def accepted_filename(name, config):
+    if name == config['filename']:
+        return True
+    prefix = config.get('datedAttachmentPrefix')
+    if not isinstance(prefix, str) or not prefix or not name.startswith(prefix):
+        return False
+    suffix = name[len(prefix):]
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}\.xlsx', suffix):
+        return False
+    try:
+        datetime.strptime(suffix, '%Y-%m-%d.xlsx')
+        return True
+    except ValueError:
+        return False
+
+
 def expected_file(message, config):
-    if message.findtext('t:Subject', default='', namespaces=NS) != config['subject']:
+    if message.findtext('t:Subject', default='', namespaces=NS) not in config.get('subjects', [config['subject']]):
         return None
     _, address, _ = smtp_metadata(message, 'From', 0x5D02)
     if not address or address != config['sender'].strip().casefold():
         return None
     files = [a for a in message.findall('t:Attachments/t:FileAttachment', NS)
-             if a.findtext('t:Name', default='', namespaces=NS) == config['filename']
+             if accepted_filename(a.findtext('t:Name', default='', namespaces=NS), config)
              and a.findtext('t:IsInline', default='false', namespaces=NS) == 'false']
     if not files:
         return None
@@ -50,7 +67,7 @@ def expected_file(message, config):
         raise ProbeError('EWS_ATTACHMENT_SIZE_INVALID') from None
     if identity is None or not identity.get('Id') or not 0 < size <= MAX_BYTES:
         raise ProbeError('EWS_ATTACHMENT_SIZE_INVALID')
-    return {'id': identity.get('Id'), 'name': config['filename'], 'size': size, 'inline': False}
+    return {'id': identity.get('Id'), 'name': files[0].findtext('t:Name', namespaces=NS), 'size': size, 'inline': False}
 
 
 def sent_at(message, now=None):
@@ -147,7 +164,7 @@ def list_page(session, config, cursor):
             raise
         attachment = expected_file(message, config)
         if attachment:
-            messages.append({'id': item_id, 'sender': config['sender'], 'subject': config['subject'],
+            messages.append({'id': item_id, 'sender': config['sender'], 'subject': message.findtext('t:Subject', namespaces=NS),
                              'reportAt': sent_at(message), 'attachments': [attachment]})
     next_cursor = json.dumps({'version': 1, 'binding': binding(config), 'folderId': folder_id, 'syncState': new_state}, separators=(',', ':'))
     return {'messages': messages, 'cursor': next_cursor, 'hasMore': last == 'false'}
@@ -170,7 +187,7 @@ def download(session, config, message_id, attachment_id, max_bytes):
     maximum = ((max_bytes + 2) // 3) * 4 + 256 * 1024
     tree = call(session, config, body, max_response=maximum)
     files = tree.findall('.//m:Attachments/t:FileAttachment', NS)
-    if len(files) != 1 or files[0].findtext('t:Name', default='', namespaces=NS) != config['filename']:
+    if len(files) != 1 or files[0].findtext('t:Name', default='', namespaces=NS) != attachment['name']:
         raise ProbeError('EWS_ATTACHMENT_RESPONSE_INVALID')
     returned_id = files[0].find('t:AttachmentId', NS)
     if returned_id is None or returned_id.get('Id') != attachment_id:
@@ -199,6 +216,15 @@ def main():
         config = request['config']
         validated = settings(config['env'])
         validated.update({k: config[k] for k in ('subject', 'sender', 'filename', 'folder')})
+        if 'subjects' in config:
+            if not isinstance(config['subjects'], list) or not 1 <= len(config['subjects']) <= 5 or any(not isinstance(s, str) or not s or len(s) > 200 or '\n' in s or '\r' in s for s in config['subjects']):
+                raise ProbeError('EWS_SUBJECT_CONFIG_INVALID')
+            validated['subjects'] = config['subjects']
+        if 'datedAttachmentPrefix' in config:
+            prefix = config['datedAttachmentPrefix']
+            if not isinstance(prefix, str) or len(prefix) > 120 or any(c in prefix for c in '\\/\r\n'):
+                raise ProbeError('EWS_ATTACHMENT_CONFIG_INVALID')
+            validated['datedAttachmentPrefix'] = prefix
         password = config['env'].get('PRODUCTOS_WEB_EXCHANGE_PASSWORD', '')
         if not password:
             raise ProbeError('EWS_PASSWORD_REQUIRED')

@@ -66,6 +66,8 @@ export function createExchangeSource(config, { env = process.env, runner = runEx
   });
   const requestConfig = { env: workerEnv, subject: config.subject, sender: config.sender,
     filename: config.filename, folder: config.folder, ordering: config.ordering,
+    ...(config.subjects ? { subjects: config.subjects } : {}),
+    ...(config.datedAttachmentPrefix ? { datedAttachmentPrefix: config.datedAttachmentPrefix } : {}),
     freshReportPerMessageConfirmed: config.freshReportPerMessageConfirmed };
   return {
     async list({ cursor, mailbox, folder }) {

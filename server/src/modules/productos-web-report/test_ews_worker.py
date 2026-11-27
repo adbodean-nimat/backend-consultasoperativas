@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 from ews_probe import NS, ProbeError
-from ews_worker import list_page, download, sent_at, metadata_request, sync_request, expected_file
+from ews_worker import list_page, download, sent_at, metadata_request, sync_request, expected_file, accepted_filename
 from test_ews_probe import Response, Session, xml
 
 
@@ -40,6 +40,31 @@ def attachment(data=b'xlsx-bytes', name='Reporte2.xlsx', identity='attachment'):
 
 
 class WorkerTests(unittest.TestCase):
+    def test_dated_attachment_names_require_exact_prefix_extension_and_real_date(self):
+        config = {**CONFIG, 'datedAttachmentPrefix': 'Productos Web II_'}
+        for name in ['Reporte2.xlsx', 'Productos Web II_2026-11-27.xlsx', 'Productos Web II_2028-02-29.xlsx']:
+            self.assertTrue(accepted_filename(name, config))
+        for name in ['Productos Web II_2026-02-30.xlsx', 'Productos Web II_2026-1-7.xlsx',
+                     'Productos Web II_2026-11-27.xlsx.exe', '../Productos Web II_2026-11-27.xlsx']:
+            self.assertFalse(accepted_filename(name, config))
+
+    def test_new_subject_and_dated_attachment_are_returned_and_rechecked_on_download(self):
+        name = 'Productos Web II_2026-11-27.xlsx'
+        config = {**CONFIG, 'subjects': ['Reporte2', 'Productos Web II'], 'datedAttachmentPrefix': 'Productos Web II_'}
+        body = metadata(name=name).replace(b'<t:Subject>Reporte2</t:Subject>', b'<t:Subject>Productos Web II</t:Subject>')
+        with patch('ews_worker.resolve_folder', return_value='folder'):
+            result = list_page(Session([Response(sync()), Response(body)]), config, None)
+            self.assertEqual(result['messages'][0]['subject'], 'Productos Web II')
+            self.assertEqual(result['messages'][0]['attachments'][0]['name'], name)
+            downloaded = download(Session([Response(body), Response(attachment(name=name))]), config, 'message', 'attachment', 1024)
+            self.assertEqual(base64.b64decode(downloaded['base64']), b'xlsx-bytes')
+            with self.assertRaisesRegex(ProbeError, 'RESPONSE_INVALID'):
+                download(Session([Response(body), Response(attachment())]), config, 'message', 'attachment', 1024)
+        bad_sender = body.replace(b'erp@example.test', b'other@example.test')
+        self.assertIsNone(expected_file(ET.fromstring(bad_sender).find('.//t:Message', NS), config))
+        bad_subject = body.replace(b'<t:Subject>Productos Web II</t:Subject>', b'<t:Subject>Otra cosa</t:Subject>')
+        self.assertIsNone(expected_file(ET.fromstring(bad_subject).find('.//t:Message', NS), config))
+
     def test_sync_cursor_survives_new_worker_and_pages(self):
         with patch('ews_worker.resolve_folder', return_value='folder'):
             first = list_page(Session([Response(sync(last=False)), Response(metadata())]), CONFIG, None)

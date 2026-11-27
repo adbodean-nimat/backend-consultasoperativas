@@ -21,6 +21,33 @@ ni regla de Exchange. El usuario confirmó que modificó el SQL dentro del repor
 Productos Web II: el adjunto conserva Reporte2.xlsx y la hoja Productos Web II,
 pero ahora contiene las columnas de Productos web completo.
 
+Actualización AgileCommerce del 27/11: se acepta también el asunto EXACTO
+`Productos Web II` y el adjunto `Productos Web II_YYYY-MM-DD.xlsx`, con fecha de
+calendario válida, prefijo literal y extensión final .xlsx. No se acepta un regex
+arbitrario ni cualquier Excel. El nombre y asunto originales siguen aceptados para
+la transición; remitente, carpeta, encabezados completos y ExportadoUtc siguen
+siendo obligatorios. El cuerpo HTML del correo no se usa como fuente de datos.
+El worker devuelve el asunto y nombre REALES y los comprueba otra vez al descargar.
+
+Conservar PRODUCTOS_WEB_SUBJECT=Reporte2, PRODUCTOS_WEB_ATTACHMENT=Reporte2.xlsx y
+PRODUCTOS_WEB_COMPLETE_ATTACHMENT=Reporte2.xlsx si éstos eran los valores de la
+instalación vigente. No renombrarlos para seguir la etiqueta nueva: forman parte
+del binding existente. Los alias se añaden sin cambiar binding, watermark,
+processed, revisiones ni intenciones pendientes. PRODUCTOS_WEB_COMPLETE_DATED_PREFIX
+permite configurar el prefijo literal (por defecto `Productos Web II_`).
+
+La primera ejecución con selectores nuevos hace un único reescaneo de lectura
+desde el comienzo de la carpeta, porque el worker anterior pudo haber avanzado
+el cursor ignorando los nombres nuevos. Se conservan cursor anterior hasta terminar,
+deduplicación, fechas y revisión. Tras un recorrido exitoso se persiste el cursor
+nuevo con su firma de selectores. Un dry-run no guarda esa firma ni cambia estado.
+No borrar filas SQL ni editar el SyncState a mano. Comprobar también la regla
+Exchange: el asunto nuevo debe seguir entrando en Bandeja de entrada/Reportes.
+
+La captura nueva indica envío `30 6-17/2 * * 1-5`: 06:30, 08:30, 10:30, 12:30,
+14:30 y 16:30, lunes a viernes. El cron del backend NO se cambia: revisar cada
+hora a :45 incluye esos envíos y deja chequeos adicionales sin novedades.
+
 Producción conserva `45 6-17 * * 1-5`, zona America/Argentina/Buenos_Aires. La
 ejecución del receptor es a :45 después del envío a :30, lunes a viernes. Sólo
 NODE_APP_INSTANCE=0 o un proceso único inicia el cron; el lock PostgreSQL existente

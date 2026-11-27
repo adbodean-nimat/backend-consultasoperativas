@@ -7,6 +7,7 @@ import { buildDocuments } from "./catalog.documents.js";
 import { contentHash, ReportDropbox, dropboxFetch } from "./report.dropbox.js";
 import { readCatalogConfig } from "./catalog.config.js";
 import { catalogDiagnostic, catalogFailureDiagnostic } from "./report.config.js";
+import { catalogAttachmentMatches } from "./catalog.selectors.js";
 
 function row(overrides = {}) {
   return { ProductId: 1, ProductName: "Producto", Sku: "00123", Published: true, Deleted: false,
@@ -84,7 +85,7 @@ function fixture(messages = [{ id: "mail", reportAt: "2020-01-03T00:00:00Z", buf
     finally { locked = false; }
   } };
   const source = {
-    async list() { return { messages: messages.map(m => ({ ...m, sender: "erp@example.test", subject: "Reporte2", attachments: [{ id: m.id + "-attachment", name: "Reporte2.xlsx", size: m.buffer.length }] })), hasMore: false, cursor: "end" }; },
+    async list() { return { messages: messages.map(m => ({ ...m, sender: "erp@example.test", subject: m.subject || "Reporte2", attachments: [{ id: m.id + "-attachment", name: m.filename || "Reporte2.xlsx", size: m.buffer.length }] })), hasMore: false, cursor: "end" }; },
     async download({ messageId }) { return messages.find(m => m.id === messageId).buffer; },
   };
   const dropbox = {
@@ -288,7 +289,29 @@ test("Fetch adapter preserves existing buffer support and rejects redirects/netw
 test("config fixes the Dropbox target and requires explicit writer review", () => {
   const config = readCatalogConfig({ PRODUCTOS_WEB_ATTACHMENT: "Reporte2.xlsx", EXCEL_CATEGORIAS_PATH: "/categories.xlsx", PRODUCTOS_WEB_PYTHON: "/venv/python" });
   assert.equal(config.path, CATALOG_PATH); assert.equal(config.writerConfirmed, false);
+  assert.deepEqual(config.subjects, ["Reporte2", "Productos Web II"]);
+  assert.equal(config.datedAttachmentPrefix, "Productos Web II_");
   assert.throws(() => readCatalogConfig({ PRODUCTOS_WEB_CATALOG_PATH: "/elsewhere" }), /REPORT_/);
+});
+
+test("dated AgileCommerce attachment pattern is anchored and checks calendar dates", () => {
+  const config = { filename: "Reporte2.xlsx", datedAttachmentPrefix: "Productos Web II_" };
+  for (const name of ["Reporte2.xlsx", "Productos Web II_2026-11-27.xlsx", "Productos Web II_2028-02-29.xlsx"]) assert.equal(catalogAttachmentMatches(name, config), true);
+  for (const name of ["otro.xlsx", "Productos Web II_2026-02-30.xlsx", "Productos Web II_2026-11-27.xlsx.exe", "Productos Web II_2026-1-7.xlsx", "../Productos Web II_2026-11-27.xlsx", "Productos Web II_2026-11-27.xlsm"]) assert.equal(catalogAttachmentMatches(name, config), false);
+});
+
+test("new subject and dated name trigger one rescan while preserving prior state and dedup", async () => {
+  const f = fixture(); await f.service().run();
+  const state = structuredClone(f.state()), cursors = [], original = f.source.list;
+  f.source.list = async input => { cursors.push(input.cursor); return original(input); };
+  f.messages.push({ id: "dated", subject: "Productos Web II", filename: "Productos Web II_2020-01-03.xlsx",
+    reportAt: "2020-01-03T01:00:00Z", buffer: workbook([row({ ExportadoUtc: "2020-01-03T00:00:00Z" })]) });
+  const selectors = { subjects: ["Reporte2", "Productos Web II"], datedAttachmentPrefix: "Productos Web II_" };
+  const dry = await f.service({ ...selectors, dryRun: true }).run();
+  assert.ok(dry.results.some(r => r.status === "validated")); assert.deepEqual(f.state(), state);
+  await f.service(selectors).run(); assert.equal(f.uploads(), 2); assert.equal(cursors[0], null); assert.equal(cursors[1], null);
+  assert.ok(Object.keys(f.state().catalog.processed).length === 2);
+  await f.service(selectors).run(); assert.equal(cursors[2], "end"); assert.equal(f.uploads(), 2);
 });
 
 test("all legacy catalog generators yield ownership before any I/O", async () => {
