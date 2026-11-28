@@ -43,6 +43,7 @@ import { GestionError } from "./src/modules/gestion/gestion.errors.js";
 import duplicateTransferRouter from "./src/modules/duplicate-transfers/duplicate-transfer.routes.js";
 import duplicateTransferScheduler from "./src/modules/duplicate-transfers/duplicate-transfer-scheduler.js";
 import chatbotCatalogRouter from "./src/modules/chatbot-catalog/chatbot-catalog.routes.js";
+import { startDropboxVectorStoreScheduler } from "./src/modules/chatbot-catalog/vector-store-sync.js";
 import chatbotHistoryRouter from "./src/modules/chatbot-history/chatbot-history.routes.js";
 import wepRouter from "./src/modules/wep/wep.routes.js";
 import wepAdminRouter from "./src/modules/wep/wep-admin.routes.js";
@@ -51,8 +52,6 @@ import wepProgrammedScheduler from "./src/modules/wep/wep-programmed-scheduler.j
 import wepSettingsRuntime from "./src/modules/wep/wep-settings-runtime.js";
 // import { sincronizarCompleto } from "./sync-productos-cateogorias.js";
 import { sincronizarCompletoV2 } from "./sync-productos-categorias.v2.js";
-// import { syncOpenAI } from "./sync-openai.js";
-import { syncOpenAIv2 } from "./sync-openai.v2.js";
 import {
   startCron,
   stopCron,
@@ -118,6 +117,16 @@ startReportScheduler().catch(() =>
     "[productos-web-report] No se inició: revisar configuración y acceso Exchange confirmado.",
   ),
 );
+
+try {
+  startDropboxVectorStoreScheduler();
+} catch (error) {
+  console.error(
+    "[dropbox-vector-store] No se inició la sincronización",
+    error.message,
+  );
+}
+
 const httpsOptions = {
   key: fs.readFileSync(process.env.SSL_KEY),
   cert: fs.readFileSync(process.env.SSL_CERT),
@@ -1210,10 +1219,6 @@ router.route("/jsontosheet").get(async (req, res) => {
     console.log("▶ Iniciando sincronización los productos, categorías y urls");
     // await sincronizarCompleto();
     await sincronizarCompletoV2();
-
-    console.log("▶ Iniciando sincronización OpenAI");
-    // await syncOpenAI();
-    await syncOpenAIv2();
 
     return res.status(200).send("Generado correctamente");
   } catch (err) {
