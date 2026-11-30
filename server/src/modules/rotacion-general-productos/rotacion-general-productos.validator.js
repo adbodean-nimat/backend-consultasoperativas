@@ -1,5 +1,7 @@
 const LIST_FILTERS = [
   "compradores",
+  "clasificacion2",
+  "clasificacion3",
   "clasificacion4",
   "clasificacion5",
   "clasificacion6",
@@ -30,7 +32,9 @@ function queryValues(query, name) {
 function parseList(query, name) {
   const values = queryValues(query, name)
     .map((value) => String(value).trim())
-    .filter((value) => value && !EMPTY_OPTIONS.has(value.toLocaleLowerCase("es")));
+    .filter(
+      (value) => value && !EMPTY_OPTIONS.has(value.toLocaleLowerCase("es")),
+    );
 
   if (values.some((value) => value.length > MAX_TEXT_LENGTH)) {
     throw new RotacionGeneralProductosValidationError(
@@ -125,6 +129,8 @@ function hasExhibition(value) {
 export function filtrarRotacionGeneralProductos(rows, filters) {
   const selected = {
     compradores: new Set(filters.compradores),
+    clasificacion2: new Set(filters.clasificacion2),
+    clasificacion3: new Set(filters.clasificacion3),
     clasificacion4: new Set(filters.clasificacion4),
     clasificacion5: new Set(filters.clasificacion5),
     clasificacion6: new Set(filters.clasificacion6),
@@ -135,6 +141,16 @@ export function filtrarRotacionGeneralProductos(rows, filters) {
     if (
       selected.compradores.size &&
       !selected.compradores.has(row["Nombre Comprador"])
+    )
+      return false;
+    if (
+      selected.clasificacion2.size &&
+      !selected.clasificacion2.has(row.CA02_NOMBRE)
+    )
+      return false;
+    if (
+      selected.clasificacion3.size &&
+      !selected.clasificacion3.has(row.CA03_NOMBRE)
     )
       return false;
     if (

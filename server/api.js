@@ -2081,6 +2081,46 @@ router.route("/buscarclienteportelefono").get(async (req, res) => {
 });
 
 router
+  .route("/rotaciongeneralproductos/clasif2")
+  .get(async (request, response) => {
+    try {
+      const clasif2 = await Db.getSTOC_CA02();
+      return response.status(200).json({
+        ok: true,
+        total: clasif2.length,
+        rows: clasif2,
+      });
+    } catch (error) {
+      console.error("Error en /api/rotaciongeneralproductos/clasif2:", error);
+      return response.status(500).json({
+        ok: false,
+        message: "Ocurrió un error al obtener clasificación 2 de productos",
+        error: error.message,
+      });
+    }
+  });
+
+router
+  .route("/rotaciongeneralproductos/clasif3")
+  .get(async (request, response) => {
+    try {
+      const clasif3 = await Db.getSTOC_CA03();
+      return response.status(200).json({
+        ok: true,
+        total: clasif3.length,
+        rows: clasif3,
+      });
+    } catch (error) {
+      console.error("Error en /api/rotaciongeneralproductos/clasif3:", error);
+      return response.status(500).json({
+        ok: false,
+        message: "Ocurrió un error al obtener clasificación 3 de productos",
+        error: error.message,
+      });
+    }
+  });
+
+router
   .route("/rotaciongeneralproductos/clasif4")
   .get(async (request, response) => {
     try {

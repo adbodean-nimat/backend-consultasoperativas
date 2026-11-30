@@ -4,6 +4,30 @@ import sql from "mssql";
 import { plataforma } from "./dbconfig.js";
 import Pg from "./dboperacion_pg.js";
 
+async function getSTOC_CA02() {
+  try {
+    let pool = await sql.connect(plataforma);
+    let listaSTOC_CA02 = await pool
+      .request()
+      .query("SELECT * FROM STOC_CA02 WITH (NOLOCK);");
+    return listaSTOC_CA02.recordset;
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+async function getSTOC_CA03() {
+  try {
+    let pool = await sql.connect(plataforma);
+    let listaSTOC_CA03 = await pool
+      .request()
+      .query("SELECT * FROM STOC_CA03 WITH (NOLOCK);");
+    return listaSTOC_CA03.recordset;
+  } catch (error) {
+    console.error(error);
+  }
+}
+
 async function getSTOC_CA04() {
   try {
     let pool = await sql.connect(plataforma);
@@ -3240,6 +3264,8 @@ Stock AS
         a.ARTS_ARTICULO_EMP AS CodigoArticulo,
         a.ARTS_NOMBRE       AS NombreArticulo,
         SUM(s.SDPP_STOCK_ACT) AS StockUnidades,
+        ca02.CA02_NOMBRE,
+        ca03.CA03_NOMBRE,
         ca04.CA04_NOMBRE,
         ca05.CA05_NOMBRE,
         ca06.CA06_NOMBRE,
@@ -3265,6 +3291,8 @@ Stock AS
         a.ARTS_ARTICULO,
         a.ARTS_ARTICULO_EMP,
         a.ARTS_NOMBRE,
+        ca02.CA02_NOMBRE,
+        ca03.CA03_NOMBRE,
         ca04.CA04_NOMBRE,
         ca05.CA05_NOMBRE,
         ca06.CA06_NOMBRE,
@@ -3456,6 +3484,8 @@ DatosBase AS
         ur.CantidadUltimaEntradaProveedor,
         p100.PrecioContadoSinIvaLista100,
         arve.ARVE_BLOQUEO_VENTA AS BloqueoVenta,
+        s.CA02_NOMBRE,
+        s.CA03_NOMBRE,
         s.CA04_NOMBRE,
         s.CA05_NOMBRE,
         s.CA06_NOMBRE,
@@ -3507,6 +3537,8 @@ SELECT
     )                                   AS [Costo item sin IVA],
     p1.PrecioContadoConIvaLista1        AS [Venta Uni Cdo con IVA L1],
     b.BloqueoVenta                      AS [Bloq Vta 1SI 0NO],
+    b.CA02_NOMBRE,
+    b.CA03_NOMBRE,
     b.CA04_NOMBRE,
     b.CA05_NOMBRE,
     b.CA06_NOMBRE,
@@ -3583,6 +3615,8 @@ ORDER BY AUDI.AUDI_AUDITOR DESC;`);
 }
 
 export default {
+  getSTOC_CA02: getSTOC_CA02,
+  getSTOC_CA03: getSTOC_CA03,
   getSTOC_CA04: getSTOC_CA04,
   getSTOC_CA05: getSTOC_CA05,
   getSTOC_CA06: getSTOC_CA06,

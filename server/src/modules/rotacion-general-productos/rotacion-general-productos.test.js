@@ -24,11 +24,17 @@ const dbSource = await readFile(
 
 const endpointSource = apiSource.slice(
   apiSource.indexOf('router.route("/rotaciongeneralproductos")'),
-  apiSource.indexOf("const httpPort", apiSource.indexOf("rotaciongeneralproductos")),
+  apiSource.indexOf(
+    "const httpPort",
+    apiSource.indexOf("rotaciongeneralproductos"),
+  ),
 );
 const operationSource = dbSource.slice(
   dbSource.indexOf("async function getRotacionGeneralProductos("),
-  dbSource.indexOf("\nexport default", dbSource.indexOf("getRotacionGeneralProductos")),
+  dbSource.indexOf(
+    "\nexport default",
+    dbSource.indexOf("getRotacionGeneralProductos"),
+  ),
 );
 
 async function withConfigServer(repository, callback) {
@@ -57,21 +63,33 @@ async function withConfigServer(repository, callback) {
 
 test("GET /api/rotaciongeneralproductos conserva el contrato y oculta errores internos", () => {
   assert.match(endpointSource, /\.get\(async \(req, res\) =>/);
-  assert.match(endpointSource, /validarFiltrosRotacionGeneralProductos\(req\.query\)/);
+  assert.match(
+    endpointSource,
+    /validarFiltrosRotacionGeneralProductos\(req\.query\)/,
+  );
   assert.match(endpointSource, /getRotacionGeneralProductos\(\)/);
-  assert.match(endpointSource, /filtrarRotacionGeneralProductos\(allRows, filtros\)/);
-  assert.match(endpointSource, /status\(400\)\.json\(\{ ok: false, message: error\.message \}\)/);
-  assert.match(endpointSource, /status\(200\)\.json\(\{[\s\S]*ok: true,[\s\S]*total: rows\.length,[\s\S]*rows,/);
-  assert.match(endpointSource, /status\(500\)\.json\(\{[\s\S]*ok: false,[\s\S]*message:/);
+  assert.match(
+    endpointSource,
+    /filtrarRotacionGeneralProductos\(allRows, filtros\)/,
+  );
+  assert.match(
+    endpointSource,
+    /status\(400\)\.json\(\{ ok: false, message: error\.message \}\)/,
+  );
+  assert.match(
+    endpointSource,
+    /status\(200\)\.json\(\{[\s\S]*ok: true,[\s\S]*total: rows\.length,[\s\S]*rows,/,
+  );
+  assert.match(
+    endpointSource,
+    /status\(500\)\.json\(\{[\s\S]*ok: false,[\s\S]*message:/,
+  );
   assert.doesNotMatch(endpointSource, /error:\s*error(?:\.|,)/);
 });
 
 test("la configuración usa parámetros SQL individuales y no OPENJSON", () => {
   assert.match(operationSource, /const parametrosSql = \[\];/);
-  assert.match(
-    operationSource,
-    /request\.input\(name, type, value\)/,
-  );
+  assert.match(operationSource, /request\.input\(name, type, value\)/);
   assert.match(operationSource, /sql\.VarChar\(20\)/);
   assert.match(operationSource, /sql\.VarChar\(50\)/);
   assert.match(operationSource, /sql\.NVarChar\(100\)/);
@@ -109,6 +127,8 @@ test("normaliza los filtros usados por el frontend", () => {
     }),
     {
       compradores: ["Comprador A", "Comprador B"],
+      clasificacion2: [],
+      clasificacion3: [],
       clasificacion4: ["Clase 4 A", "Clase 4 B"],
       clasificacion5: [],
       clasificacion6: [],
@@ -124,6 +144,8 @@ test("normaliza los filtros usados por el frontend", () => {
 test("sin parámetros equivale a Todos/Todas", () => {
   assert.deepEqual(validarFiltrosRotacionGeneralProductos(), {
     compradores: [],
+    clasificacion2: [],
+    clasificacion3: [],
     clasificacion4: [],
     clasificacion5: [],
     clasificacion6: [],
@@ -154,6 +176,8 @@ test("aplica en conjunto multiselecciones, stock, exhibición y días", () => {
     {
       id: 1,
       "Nombre Comprador": "Comprador A",
+      CA02_NOMBRE: "C2",
+      CA03_NOMBRE: "C3",
       CA04_NOMBRE: "C4",
       CA05_NOMBRE: "C5",
       CA06_NOMBRE: "C6",
@@ -165,6 +189,8 @@ test("aplica en conjunto multiselecciones, stock, exhibición y días", () => {
     {
       id: 2,
       "Nombre Comprador": "Comprador A",
+      CA02_NOMBRE: "C2",
+      CA03_NOMBRE: "C3",
       CA04_NOMBRE: "C4",
       CA05_NOMBRE: "C5",
       CA06_NOMBRE: "C6",
@@ -176,6 +202,8 @@ test("aplica en conjunto multiselecciones, stock, exhibición y días", () => {
     {
       id: 3,
       "Nombre Comprador": "Otro",
+      CA02_NOMBRE: "C2",
+      CA03_NOMBRE: "C3",
       CA04_NOMBRE: "C4",
       CA05_NOMBRE: "C5",
       CA06_NOMBRE: "C6",
@@ -187,6 +215,8 @@ test("aplica en conjunto multiselecciones, stock, exhibición y días", () => {
   ];
   const filters = validarFiltrosRotacionGeneralProductos({
     compradores: "Comprador A",
+    clasificacion2: "C2",
+    clasificacion3: "C3",
     clasificacion4: "C4",
     clasificacion5: "C5",
     clasificacion6: "C6",
@@ -228,7 +258,10 @@ test("distingue stock cero/negativo, sin exhibición y días nulos", () => {
 });
 
 test("el resultado ausente de SQL Server se normaliza a una lista vacía", () => {
-  assert.match(operationSource, /const rows = getResponse\.recordset \|\| \[\];/);
+  assert.match(
+    operationSource,
+    /const rows = getResponse\.recordset \|\| \[\];/,
+  );
   assert.match(operationSource, /return rows;/);
 });
 
@@ -293,7 +326,9 @@ test("GET y POST de configuración respetan el contrato HTTP", async () => {
   const repository = {
     async list(definition) {
       received.push(["list", definition.table]);
-      return [{ codigo_comprador: "001", nombre_comprador: "Uno", activo: true }];
+      return [
+        { codigo_comprador: "001", nombre_comprador: "Uno", activo: true },
+      ];
     },
     async create(definition, values) {
       received.push(["create", definition.table, values]);
@@ -368,7 +403,10 @@ test("PUT es parcial, mantiene inmutable el código y devuelve 404 si no existe"
       body: JSON.stringify({ codigo_articulo: "OTRO", activo: true }),
     });
     assert.equal(immutableResponse.status, 400);
-    assert.equal((await immutableResponse.json()).code, "CONFIG_CODE_IMMUTABLE");
+    assert.equal(
+      (await immutableResponse.json()).code,
+      "CONFIG_CODE_IMMUTABLE",
+    );
 
     const missingResponse = await fetch(`${baseUrl}/articulos-omitidos/404`, {
       method: "PUT",
@@ -383,7 +421,9 @@ test("PUT es parcial, mantiene inmutable el código y devuelve 404 si no existe"
 test("valida payloads y traduce conflictos sin exponer errores internos", async () => {
   const repository = {
     async create() {
-      const error = new Error("duplicate key value violates unique constraint secreto");
+      const error = new Error(
+        "duplicate key value violates unique constraint secreto",
+      );
       error.code = "23505";
       throw error;
     },
@@ -402,7 +442,10 @@ test("valida payloads y traduce conflictos sin exponer errores internos", async 
       }),
     });
     assert.equal(invalidResponse.status, 400);
-    assert.equal((await invalidResponse.json()).code, "CONFIG_VALIDATION_ERROR");
+    assert.equal(
+      (await invalidResponse.json()).code,
+      "CONFIG_VALIDATION_ERROR",
+    );
 
     const duplicateResponse = await fetch(`${baseUrl}/compradores`, {
       method: "POST",
