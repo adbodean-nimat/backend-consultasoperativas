@@ -32,6 +32,7 @@ export async function startReportScheduler(env = process.env) {
   task.start();
   console.info("[productos-web-report]", { event: "scheduler_started", instance: env.NODE_APP_INSTANCE || "single",
     cron: expression, timezone: "America/Argentina/Buenos_Aires", catalog: env.PRODUCTOS_WEB_CATALOG_ENABLED === "true",
+    ...(service instanceof CatalogReportService ? { backupLocation: "local", backupDir: service.backupStore.directory, backupKeep: service.backupStore.keep } : {}),
     dryRun: env.PRODUCTOS_WEB_DRY_RUN !== "false" });
   return task;
 }

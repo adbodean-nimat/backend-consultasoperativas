@@ -6,6 +6,7 @@ import { commercialProjection } from "./catalog.commercial.js";
 import { contentHash, retry } from "./report.dropbox.js";
 import { fault, catalogFailureDiagnostic } from "./report.config.js";
 import { catalogSubjects, catalogAttachmentMatches } from "./catalog.selectors.js";
+import { LocalCatalogBackup } from "./catalog.backup.js";
 
 const digest = v => createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const summarize = value => ({ rows: value.documents.length, warnings: value.warnings.length,
@@ -41,8 +42,9 @@ export async function prepareCatalog(buffer, baseline, categoryBuffer, config, p
 // Sole catalog owner: same cron, EWS adapter, PostgreSQL session lock and state
 // row as ReportService. Legacy state is retained under the original root.
 export class CatalogReportService {
-  constructor({ repository, source, dropbox, config, catalogConfig, logger = console, prepare = prepareCatalog }) {
+  constructor({ repository, source, dropbox, config, catalogConfig, logger = console, prepare = prepareCatalog, backupStore }) {
     Object.assign(this, { repository, source, dropbox, config, catalogConfig, logger, prepare });
+    this.backupStore = backupStore || new LocalCatalogBackup({ directory: catalogConfig?.backupDir, keep: catalogConfig?.backupKeep });
     this.running = false;
   }
   async run() {
@@ -50,6 +52,14 @@ export class CatalogReportService {
     this.running = true;
     let stage = "postgres_lock";
     const step = async (name, operation) => { stage = name; return operation(); };
+    const pruneBackups = async backupPath => {
+      try { return await step("backup_retention", () => this.backupStore.prune(backupPath)); }
+      catch (error) {
+        // Publication and its verified backup are already durable. A cleanup
+        // failure must not turn that successful publication into a run failure.
+        this.logger.error("[productos-web-report]", { code: "REPORT_CATALOG_BACKUP_RETENTION_FAILED", ...catalogFailureDiagnostic(error, "backup_retention") });
+      }
+    };
     try {
       return await this.repository.withLock(async store => {
         const c = this.catalogConfig;
@@ -64,7 +74,9 @@ export class CatalogReportService {
         if (state.pending) {
           if (c.dryRun) throw fault("REPORT_PENDING_REQUIRES_RECOVERY");
           if (remote.content_hash === state.pending.hash) {
+            const recoveredBackup = state.pending.backupPath;
             this.commit(state, remote.rev); await save();
+            if (recoveredBackup) await pruneBackups(recoveredBackup);
           } else if (remote.rev !== state.pending.rev) throw fault("REPORT_DROPBOX_CONFLICT");
         }
         if (remote.rev !== (state.rev || c.initialRev) && !c.dryRun) throw fault("REPORT_DROPBOX_CONFLICT");
@@ -164,7 +176,9 @@ export class CatalogReportService {
               exportedAt: output.report.exportedAt, rev: remote.rev, rows: output.documents.length,
               sourceIds: [...output.report.ids.keys()] };
             await save();
-            const backupPath = await step("dropbox_backup", () => this.dropbox.backupCatalog(baselineBytes, remote.rev));
+            const backupPath = await step("local_backup", () => this.backupStore.backupCatalog(baselineBytes, remote.rev));
+            state.pending.backupPath = backupPath;
+            await save();
             const uploaded = await retry(async () => {
               store.guard();
               const current = await step("dropbox_metadata", () => this.dropbox.metadata(c.path));
@@ -177,7 +191,8 @@ export class CatalogReportService {
             if (!uploaded.rev || uploaded.content_hash !== output.contentHash) throw fault("REPORT_UPLOAD_INTEGRITY");
             const previousRev = state.pending.rev;
             this.commit(state, uploaded.rev); await save();
-            results.push({ key: selected.key, status: "stored", rows: output.documents.length, exportado_utc: state.exportedAt, revision: state.rev, previousRevision: previousRev, backupPath });
+            const backupRetention = await pruneBackups(backupPath);
+            results.push({ key: selected.key, status: "stored", rows: output.documents.length, exportado_utc: state.exportedAt, revision: state.rev, previousRevision: previousRev, backupPath, backupLocation: "local", backupRetention });
           }
         }
         // If recovering an older pending upload, replay the page on the next
@@ -201,6 +216,7 @@ export class CatalogReportService {
     state.previousRev = pending.rev; state.rev = rev; state.exportedAt = pending.exportedAt;
     state.sourceHash = pending.sourceHash; state.contentHash = pending.hash;
     state.sourceIds = pending.sourceIds;
+    if (pending.backupPath) state.previousBackupPath = pending.backupPath;
     delete state.pending;
   }
 }

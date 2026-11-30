@@ -111,15 +111,74 @@ perder adjuntos ya observados por el receptor Excel. Guarda cursor, hashes de
 origen/contenido, fecha, revisión, IDs de origen e intención pendiente durables.
 No borrar la fila ni reiniciar fechas para resolver conflictos.
 
-Antes de escribir se guarda la intención y se respalda la versión anterior,
-verificada, en `/NIMAT/V2/history/productos.REVISION.json` con modo add, sin
-autorename ni sobrescritura. Luego se usa el mecanismo existente ReportDropbox:
+Desde el cambio del 30/11, antes de escribir se guarda la intención y se respalda
+la versión anterior, verificada, EN DISCO LOCAL del backend. Ya no se crean
+copias en `/NIMAT/V2/history`. El destino actual de Dropbox sigue siendo
+`/NIMAT/V2/productos.json`. La copia exacta se escribe primero a un temporal
+privado, se sincroniza a disco y se instala mediante un enlace duro exclusivo,
+sin sobrescribir otra copia de la misma revisión. Se vuelve a leer y comparar
+byte por byte; Linux también sincroniza el directorio. Luego se usa ReportDropbox:
 update(rev), strict_conflict, hash y reintentos temporales. Un error al respaldar
 impide sustituir el destino. Se registran revisión anterior, nueva y ruta del
 respaldo. Una respuesta perdida se reconcilia por hash; no duplica cargas.
 Un escritor externo o categorías cambiadas durante la preparación detienen la
 publicación. Si una caída deja intención pendiente, se recupera antes de pasar a
-una exportación nueva. El historial de respaldos no se poda automáticamente.
+una exportación nueva. state.catalog.previousBackupPath guarda la ruta local.
+
+La retención local conserva las últimas PRODUCTOS_WEB_CATALOG_BACKUP_KEEP copias
+(20 por defecto), siempre protegiendo la copia inmediatamente anterior al archivo
+recién publicado. Sólo elimina archivos propios `productos.REVISION.json`, después
+de confirmar subida y estado PostgreSQL; ignora temporales, enlaces simbólicos,
+subdirectorios y archivos ajenos. Si esa limpieza falla, registra
+REPORT_CATALOG_BACKUP_RETENTION_FAILED, pero la publicación ya exitosa sigue
+informándose como stored. Un fallo al CREAR/VERIFICAR el respaldo sí bloquea la
+subida. El dry-run no crea ni elimina respaldos. El cambio no altera binding,
+cursor, fechas, revisión ni deduplicación y admite recuperar intenciones existentes.
+
+Configuración Linux, fuera de cualquier carpeta sincronizada por Dropbox:
+
+```dotenv
+PRODUCTOS_WEB_CATALOG_BACKUP_DIR=/Disco-2/consultasoperativas/backups/productos-web-report
+PRODUCTOS_WEB_CATALOG_BACKUP_KEEP=20
+```
+
+Sin BACKUP_DIR se usa `storage/productos-web-report/backups` relativo al cwd del
+backend. En producción conviene una ruta absoluta que persista entre despliegues.
+La configuración rechaza ubicaciones dentro de URL_DROPBOX cuando esa raíz está
+definida. Evitar también cualquier otra carpeta sincronizada por rclone/Dropbox.
+
+Crear la carpeta con el MISMO usuario que ejecuta Api (en la instalación revisada,
+root). Si se utiliza otra cuenta, asignarle propiedad y permisos:
+
+```bash
+install -d -m 700 /Disco-2/consultasoperativas/backups/productos-web-report
+npm run catalog:backup-check
+```
+
+backup-check comprueba escritura, lectura y persistencia en la carpeta real con un
+archivo de prueba único que luego elimina. No consulta Dropbox, EWS o PostgreSQL,
+ni poda copias existentes. Es la comprobación necesaria del filesystem Linux:
+las pruebas de desarrollo se ejecutaron en Windows, donde fsync de directorios y
+la prueba de symlinks Linux no son aplicables. No se crea otro cron.
+
+Después de desplegar el módulo y package.json y configurar el .env Linux:
+
+```bash
+pm2 restart Api --update-env
+pm2 save
+pm2 logs Api --lines 100
+```
+
+Actualizar también BACKUP_DIR/KEEP en el ecosystem o entorno PM2 si allí estaban
+definidos (dotenv no pisa el entorno del proceso). scheduler_started muestra
+backupLocation=local, backupDir y backupKeep. El próximo stored mostrará backupPath
+como ruta Linux, previousRevision y backupRetention. El horario del cron y los
+destinatarios no cambian. El código no escribe archivos históricos de Dropbox.
+
+Los respaldos remotos YA existentes quedan intactos. Para liberar esa cuota,
+copiarlos primero a Linux y verificar su integridad; después se pueden eliminar
+manualmente de Dropbox. Este cambio no descarga ni borra automáticamente ese
+historial ni modifica la retención de versiones propia del servicio Dropbox.
 
 Si un escritor anterior quitó exportado_utc de TODOS los documentos, el dry-run
 puede preparar la reparación y devuelve bootstrapRequired=true, baselineRevision
@@ -242,13 +301,22 @@ por separado publicación manual y primera ejecución a :45 con su revisión.
 Para volver al archivo anterior: pausar primero la recepción en TODAS las
 instancias (`PRODUCTOS_WEB_ENABLED=false pm2 restart Api --update-env`, y .env),
 conservar la fila PostgreSQL y anotar rev actual/previousRev. Restaurar la revisión
-anterior desde el historial de versiones de Dropbox, o el respaldo history con
-su contenido exacto (sin borrar el destino). La restauración genera otra revisión;
+anterior desde el historial de versiones de Dropbox, o cargar el archivo local
+indicado por previousBackupPath/backupPath con su contenido exacto (sin borrar el
+destino). Los respaldos remotos previos al cambio siguen sirviendo. Si se pierde
+el disco Linux también se pierden sus copias: respaldar esa carpeta en el sistema
+de copias del servidor. La restauración genera otra revisión;
 el receptor detectará conflicto y NO la pisará si se reactiva inadvertidamente.
 Confirmar importación DMZ y consultas. No reactivar ni borrar el estado hasta
 reconciliar la revisión/fecha/intención y resolver el origen del fallo. Volver al
 receptor Excel requiere CATALOG_ENABLED=false; eso vuelve a habilitar generadores
 antiguos, por lo que debe revisarse el inventario de escritores antes de hacerlo.
+
+Para una restauración manual desde Linux, copiar el respaldo a un directorio
+temporal y nombrar ESA COPIA `productos.json`; cargarla reemplazando únicamente
+`/NIMAT/V2/productos.json` con el receptor pausado. Conservar el archivo original
+`productos.REVISION.json` local. Subirlo con su nombre de respaldo no reemplaza el
+destino. Verificar después la DMZ y reconciliar el estado antes de reactivar.
 
 ```bash
 npm run test:catalog-export

@@ -91,13 +91,16 @@ function fixture(messages = [{ id: "mail", reportAt: "2020-01-03T00:00:00Z", buf
   const dropbox = {
     async metadata(p) { return p === CATALOG_PATH ? { ...remote, ...(metadataConflict ? { rev: "external" } : {}) } : category; },
     async download(p) { return p === CATALOG_PATH ? bytes : Buffer.from("category"); },
-    async backupCatalog(buffer, rev) { assert.equal(rev, remote.rev); assert.deepEqual(buffer, bytes); backups++; return `history/${rev}`; },
     async upload(p, buffer, rev) {
       assert.equal(p, CATALOG_PATH); assert.equal(rev, remote.rev); assert.ok(backups);
       uploads++; bytes = buffer; remote = { ...remote, rev: "r" + (uploads + 1), content_hash: contentHash(buffer), size: buffer.length };
       if (loseResponse) { loseResponse = false; throw Object.assign(new Error("lost"), { status: 503 }); }
       return remote;
     },
+  };
+  const backupStore = {
+    async backupCatalog(buffer, rev) { assert.equal(rev, remote.rev); assert.deepEqual(buffer, bytes); backups++; return `/local/backups/productos.${rev}.json`; },
+    async prune() { return { kept: backups, removed: 0 }; },
   };
   const config = { maxBytes: 20 * 1024 * 1024, endpoint: "https://example.test/ews", mailbox: "support", folder: "Inbox\\Reportes", sender: "erp@example.test", subject: "Reporte2" };
   const catalogConfig = { path: CATALOG_PATH, categoriesPath: "/categories.xlsx", filename: "Reporte2.xlsx", initialRev: "r1", minRows: 1, writerConfirmed: true, dryRun: false };
@@ -107,9 +110,9 @@ function fixture(messages = [{ id: "mail", reportAt: "2020-01-03T00:00:00Z", buf
     const output = Buffer.from(JSON.stringify(documents));
     return { documents, bytes: output, contentHash: contentHash(output), report, warnings: [] };
   };
-  const service = overrides => new CatalogReportService({ config, catalogConfig: { ...catalogConfig, ...overrides }, repository, source, dropbox, prepare, logger: { info() {}, error() {} } });
+  const service = overrides => new CatalogReportService({ config, catalogConfig: { ...catalogConfig, ...overrides }, repository, source, dropbox, prepare, backupStore, logger: { info() {}, error() {} } });
   return { service, messages, state: () => saved, uploads: () => uploads, backups: () => backups,
-    loseResponse() { loseResponse = true; }, conflict() { metadataConflict = true; }, source, dropbox,
+    loseResponse() { loseResponse = true; }, conflict() { metadataConflict = true; }, source, dropbox, backupStore,
     failCommit() { failCommit = true; },
     setBaseline(documents) { bytes = Buffer.from(JSON.stringify(documents)); remote.content_hash = contentHash(bytes); remote.size = bytes.length; },
     seed(root) { saved = root; } };
@@ -206,19 +209,28 @@ test("lost upload response reconciles hash without a second upload", async () =>
 
 test("restart after remote commit recovers durable intent before processing newer exports", async () => {
   const f = fixture(); f.failCommit();
+  let prunes = 0; f.backupStore.prune = async () => { prunes++; return { kept: 1, removed: 0 }; };
   await assert.rejects(f.service().run(), /REPORT_RUN_FAILED/);
   assert.ok(f.state().catalog.pending); assert.equal(f.uploads(), 1);
   await f.service().run();
   assert.equal(f.state().catalog.rev, "r2"); assert.equal(f.state().catalog.pending, undefined);
   assert.equal(f.uploads(), 1);
+  assert.equal(prunes, 1);
 });
-
 test("failed backup never replaces the destination and preserves intent for retry", async () => {
-  const f = fixture(), backup = f.dropbox.backupCatalog;
-  f.dropbox.backupCatalog = async () => { throw new Error("backup failed"); };
+  const f = fixture(), backup = f.backupStore.backupCatalog;
+  f.backupStore.backupCatalog = async () => { throw new Error("backup failed"); };
   await assert.rejects(f.service().run(), /REPORT_RUN_FAILED/);
   assert.equal(f.uploads(), 0); assert.ok(f.state().catalog.pending);
-  f.dropbox.backupCatalog = backup; await f.service().run(); assert.equal(f.uploads(), 1);
+  f.backupStore.backupCatalog = backup; await f.service().run(); assert.equal(f.uploads(), 1);
+});
+
+test("local retention failure keeps the successful publication and its durable backup path", async () => {
+  const f = fixture(); f.backupStore.prune = async () => { throw new Error("retention unavailable"); };
+  const result = await f.service().run();
+  assert.equal(result.results[0].status, "stored"); assert.equal(result.results[0].backupLocation, "local");
+  assert.equal(f.state().catalog.previousBackupPath, "/local/backups/productos.r1.json");
+  assert.equal(f.uploads(), 1);
 });
 
 test("Dropbox conflict or unconfirmed other writers blocks publication", async () => {
@@ -326,20 +338,4 @@ test("all legacy catalog generators yield ownership before any I/O", async () =>
     if (previous === undefined) delete process.env.PRODUCTOS_WEB_CATALOG_ENABLED;
     else process.env.PRODUCTOS_WEB_CATALOG_ENABLED = previous;
   }
-});
-
-test("backup uses add without overwrite and verifies existing backup after conflict", async () => {
-  const bytes = Buffer.from("previous catalog"), calls = [];
-  const metadata = { ".tag": "file", rev: "backup1", content_hash: contentHash(bytes), size: bytes.length };
-  let conflict = false;
-  const d = new ReportDropbox({ client: {
-    async filesCreateFolderV2() { return {}; },
-    async filesGetMetadata() { return { result: metadata }; },
-    async filesUpload(input) { calls.push(input); if (conflict) throw Object.assign(new Error(), { status: 409 }); return { result: metadata }; },
-  } });
-  assert.equal(await d.backupCatalog(bytes, "r1"), "/NIMAT/V2/history/productos.r1.json");
-  assert.equal(calls[0].mode[".tag"], "add"); assert.equal(calls[0].autorename, false);
-  conflict = true; await d.backupCatalog(bytes, "r1");
-  metadata.content_hash = "different";
-  await assert.rejects(d.backupCatalog(bytes, "r1"), /BACKUP_INTEGRITY/);
 });

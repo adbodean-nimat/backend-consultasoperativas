@@ -3,13 +3,13 @@ export const TARGET_PATH = "/Productos Nimat Urls.xlsx";
 export function fault(code) { return Object.assign(new Error(code), { code }); }
 const CATALOG_STAGES = new Set(["postgres_lock", "state_load", "state_save", "dropbox_metadata", "dropbox_download",
   "baseline_validate", "ews_list", "ews_download", "report_validate", "categories_metadata", "categories_download",
-  "catalog_prepare", "dropbox_backup", "dropbox_upload"]);
+  "catalog_prepare", "dropbox_backup", "dropbox_upload", "local_backup", "backup_retention"]);
 const CATALOG_CAUSES = new Set(["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND", "ECONNREFUSED", "EHOSTUNREACH",
-  "ENETUNREACH", "EACCES", "ENOENT", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET",
+  "ENETUNREACH", "EACCES", "EPERM", "ENOENT", "ENOSPC", "EROFS", "EDQUOT", "EMFILE", "ENFILE", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_SOCKET",
   "CERT_HAS_EXPIRED", "DEPTH_ZERO_SELF_SIGNED_CERT", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "SELF_SIGNED_CERT_IN_CHAIN",
   "42P01", "42703", "42501", "28P01", "28000", "3D000", "53300", "57P01", "08001", "08006"]);
 const CATALOG_KINDS = new Set(["Error", "TypeError", "RangeError", "SyntaxError", "AggregateError", "AbortError", "TimeoutError", "DatabaseError", "DropboxResponseError"]);
-const CATALOG_LOCATIONS = /\b(catalog\.(?:service|documents|report|commercial)\.js|report\.(?:dropbox|repository|exchange)\.js|sync-productos-categorias\.v2\.js):(\d+):(\d+)/;
+const CATALOG_LOCATIONS = /\b(catalog\.(?:service|documents|report|commercial|backup)\.js|report\.(?:dropbox|repository|exchange)\.js|sync-productos-categorias\.v2\.js):(\d+):(\d+)/;
 
 // Only fixed stage names, known error types/codes and numeric locations leave
 // the process. Never forward messages, SDK bodies, headers, URLs or raw stacks.
