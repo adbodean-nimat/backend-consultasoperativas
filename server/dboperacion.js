@@ -2263,15 +2263,40 @@ async function gdc_ControlCalesCementos(semanasAtras) {
 }
 
 async function getRecepcionProveedores(data) {
-  try {
-    const rawTiposCompStock = await Pg.gdc_tiposcompstock2();
+  const rawTiposCompStock = await Pg.gdc_tiposcompstock2();
 
-    const tiposCompStock = rawTiposCompStock
-      .map((x) => String(x.cod_comp).trim())
-      .filter(Boolean)
-      .join(",");
+  const tiposCompStock = rawTiposCompStock
+    .map((x) => String(x.cod_comp).trim())
+    .filter(Boolean)
+    .join(",");
 
-    const query = `WITH TiposCompStock AS (
+  console.log("tiposCompStock", tiposCompStock);
+
+  // Fuera del rango común de tipos de fecha, conservar el filtro original
+  // para que el cálculo del día siguiente no desborde smalldatetime ni date.
+  const usarRangoDirecto = [
+    data.fechaAuditoriaDesde,
+    data.fechaAuditoriaHasta,
+    data.fechaComprobanteDesde,
+    data.fechaComprobanteHasta,
+  ].every(
+    (fecha) =>
+      fecha == null ||
+      (typeof fecha === "string" &&
+        fecha >= "1900-01-01" &&
+        fecha < "2079-06-06"),
+  );
+  const filtrosFecha = usarRangoDirecto
+    ? `AND a.AUDI_FECHA >= @fechaAuditoriaDesde
+      AND a.AUDI_FECHA < DATEADD(day, 1, @fechaAuditoriaHasta)
+      AND (@fechaComprobanteDesde IS NULL OR m.MOST_FECHA_EMI >= @fechaComprobanteDesde)
+      AND (@fechaComprobanteHasta IS NULL OR m.MOST_FECHA_EMI < DATEADD(day, 1, @fechaComprobanteHasta))`
+    : `AND CONVERT(date, a.AUDI_FECHA) >= @fechaAuditoriaDesde
+      AND CONVERT(date, a.AUDI_FECHA) <= @fechaAuditoriaHasta
+      AND (@fechaComprobanteDesde IS NULL OR CONVERT(date, m.MOST_FECHA_EMI) >= @fechaComprobanteDesde)
+      AND (@fechaComprobanteHasta IS NULL OR CONVERT(date, m.MOST_FECHA_EMI) <= @fechaComprobanteHasta)`;
+
+  const query = `WITH TiposCompStock AS (
     SELECT UPPER(LTRIM(RTRIM(value))) AS TipoMSVA
     FROM STRING_SPLIT(@pTiposCompStock, ',')
     WHERE LTRIM(RTRIM(value)) <> ''
@@ -2407,10 +2432,7 @@ base AS (
        AND ro.RODC_TIPO_OC = co.CODC_TIPO_OC
        AND ro.RODC_NUM_OC = co.CODC_NUM_OC
     WHERE a.AUDI_PROGRAMA = 'COM1200'
-      AND CONVERT(date, a.AUDI_FECHA) >= @fechaAuditoriaDesde
-      AND CONVERT(date, a.AUDI_FECHA) <= @fechaAuditoriaHasta
-      AND (@fechaComprobanteDesde IS NULL OR CONVERT(date, m.MOST_FECHA_EMI) >= @fechaComprobanteDesde)
-      AND (@fechaComprobanteHasta IS NULL OR CONVERT(date, m.MOST_FECHA_EMI) <= @fechaComprobanteHasta)
+      ${filtrosFecha}
       AND (@comprador IS NULL OR LEFT(rubc.RUBC_NOMBRE, 3) = @comprador)
       AND (@proveedorId IS NULL OR aucs.AUCS_PROVEEDOR = @proveedorId)
       AND (@codigoArticulo IS NULL OR ar.ARTS_ARTICULO_EMP = @codigoArticulo)
@@ -2672,27 +2694,24 @@ ORDER BY
     rubroCompra,
     comprobante,
     nombreArticulo;`;
-    let pool = await sql.connect(plataforma);
-    let getResponse = await pool
-      .request()
-      .input("diasParaVencPart", sql.Int, data.diasParaVencPart)
-      .input("fechaAuditoriaDesde", sql.Date, data.fechaAuditoriaDesde)
-      .input("fechaAuditoriaHasta", sql.Date, data.fechaAuditoriaHasta)
-      .input("fechaComprobanteDesde", sql.Date, data.fechaComprobanteDesde)
-      .input("fechaComprobanteHasta", sql.Date, data.fechaComprobanteHasta)
-      .input("comprador", sql.VarChar(10), data.comprador)
-      .input("proveedorId", sql.Int, data.proveedorId)
-      .input("codigoArticulo", sql.VarChar(50), data.codigoArticulo)
-      .input("tipoComprobante", sql.VarChar(10), data.tipoComprobante)
-      .input("clasif2", sql.VarChar(10), data.clasif2)
-      .input("clasif6", sql.VarChar(10), data.clasif6)
-      .input("soloIRO", sql.Bit, data.soloIRO ? 1 : 0)
-      .input("pTiposCompStock", sql.NVarChar(sql.MAX), tiposCompStock)
-      .query(query);
-    return getResponse.recordset;
-  } catch (error) {
-    console.error(error);
-  }
+  const pool = await sql.connect(plataforma);
+  const getResponse = await pool
+    .request()
+    .input("diasParaVencPart", sql.Int, data.diasParaVencPart)
+    .input("fechaAuditoriaDesde", sql.Date, data.fechaAuditoriaDesde)
+    .input("fechaAuditoriaHasta", sql.Date, data.fechaAuditoriaHasta)
+    .input("fechaComprobanteDesde", sql.Date, data.fechaComprobanteDesde)
+    .input("fechaComprobanteHasta", sql.Date, data.fechaComprobanteHasta)
+    .input("comprador", sql.VarChar(10), data.comprador)
+    .input("proveedorId", sql.Int, data.proveedorId)
+    .input("codigoArticulo", sql.VarChar(50), data.codigoArticulo)
+    .input("tipoComprobante", sql.VarChar(10), data.tipoComprobante)
+    .input("clasif2", sql.VarChar(10), data.clasif2)
+    .input("clasif6", sql.VarChar(10), data.clasif6)
+    .input("soloIRO", sql.Bit, data.soloIRO ? 1 : 0)
+    .input("pTiposCompStock", sql.NVarChar(sql.MAX), tiposCompStock)
+    .query(query);
+  return getResponse.recordset;
 }
 
 async function StockRotNPOC(params) {

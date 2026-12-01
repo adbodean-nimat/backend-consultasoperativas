@@ -1928,6 +1928,13 @@ router.route("/recepcion-proveedores").get(async (request, response) => {
   } catch (error) {
     console.error("Error en /api/recepcion-proveedores:", error);
 
+    if (error?.name === "RequestError" && error.code === "ETIMEOUT") {
+      return response.status(504).json({
+        ok: false,
+        message: "La consulta de recepción de proveedores superó el tiempo de espera del ERP",
+      });
+    }
+
     return response.status(500).json({
       ok: false,
       message: "Ocurrió un error al consultar recepción de proveedores",
