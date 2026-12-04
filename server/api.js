@@ -658,7 +658,7 @@ router.route("/nppendientesentrega").get((request, response) => {
 
 router.route("/stockfisicoydispon").get((request, response) => {
   Db.getStockFisicoyDisp().then((data) => {
-    response.json(data[0]);
+    response.json(data);
   });
 });
 
@@ -1931,7 +1931,8 @@ router.route("/recepcion-proveedores").get(async (request, response) => {
     if (error?.name === "RequestError" && error.code === "ETIMEOUT") {
       return response.status(504).json({
         ok: false,
-        message: "La consulta de recepción de proveedores superó el tiempo de espera del ERP",
+        message:
+          "La consulta de recepción de proveedores superó el tiempo de espera del ERP",
       });
     }
 
@@ -2274,6 +2275,28 @@ router.route("/simulador/mediosdepagos").get(async (req, res) => {
     res.status(500).json({
       ok: false,
       message: "Ocurrió un error al obtener los medios de pagos",
+      error: error.message,
+    });
+  }
+});
+
+router.route("/gf/saldoiva").get(async (req, res) => {
+  try {
+    const division = req.query.division || null;
+    const mes = req.query.mes || null;
+    const anio = req.query.anio || null;
+
+    const data = await Db.getSaldoIVAdelMes(division, mes, anio);
+    res.status(200).json({
+      ok: true,
+      total: data.length,
+      rows: data,
+    });
+  } catch (error) {
+    console.error("Error en /api/gf/saldoiva:", error);
+    res.status(500).json({
+      ok: false,
+      message: "Ocurrió un error al obtener el saldo de IVA",
       error: error.message,
     });
   }

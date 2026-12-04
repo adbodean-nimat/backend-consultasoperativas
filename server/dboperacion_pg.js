@@ -4326,6 +4326,46 @@ async function createArticuloNuevoWeb(codigo_art, nombre_art) {
   return result.rows;
 }
 
+async function get_gfparametrosiva() {
+  const result = await pool.query("SELECT * FROM gf_parametros_iva");
+  return result.rows;
+}
+
+async function update_gfparametrosiva(
+  id,
+  division,
+  empresa,
+  cuenta_iva_debito,
+  cuenta_iva_credito,
+) {
+  const result = await pool.query(
+    "UPDATE gf_parametros_iva SET division = $1, empresa = $2, cuenta_iva_debito = $3, cuenta_iva_credito = $4 WHERE id = $5 RETURNING *",
+    [division, empresa, cuenta_iva_debito, cuenta_iva_credito, id],
+  );
+  return result.rows;
+}
+
+async function insert_gfparametrosiva(
+  division,
+  empresa,
+  cuenta_iva_debito,
+  cuenta_iva_credito,
+) {
+  const result = await pool.query(
+    "INSERT INTO gf_parametros_iva (division, empresa, cuenta_iva_debito, cuenta_iva_credito) VALUES ($1, $2, $3, $4) RETURNING *",
+    [division, empresa, cuenta_iva_debito, cuenta_iva_credito],
+  );
+  return result.rows;
+}
+
+async function delete_gfparametrosiva(id) {
+  const result = await pool.query(
+    "DELETE FROM gf_parametros_iva WHERE id = $1",
+    [id],
+  );
+  return result.rows;
+}
+
 export default {
   getDeposANoConsiderar,
   getDeposANoConsiderar_2,
@@ -4616,4 +4656,8 @@ export default {
   delete_gv_tipos_npca,
   simulador_mediosdepagos,
   createArticuloNuevoWeb,
+  get_gfparametrosiva,
+  update_gfparametrosiva,
+  insert_gfparametrosiva,
+  delete_gfparametrosiva,
 };

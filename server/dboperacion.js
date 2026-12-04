@@ -2270,8 +2270,6 @@ async function getRecepcionProveedores(data) {
     .filter(Boolean)
     .join(",");
 
-  console.log("tiposCompStock", tiposCompStock);
-
   // Fuera del rango común de tipos de fecha, conservar el filtro original
   // para que el cálculo del día siguiente no desborde smalldatetime ni date.
   const usarRangoDirecto = [
@@ -3633,6 +3631,92 @@ ORDER BY AUDI.AUDI_AUDITOR DESC;`);
   return getResponse.recordset;
 }
 
+async function getSaldoIVAdelMes(division, mes, anio) {
+  const parametros = (await Pg.get_gfparametrosiva()).find(
+    (data) => Number(data.division) === Number(division),
+  );
+
+  const CuentaDebito = parametros?.cuenta_iva_debito;
+  const CuentaCredito = parametros?.cuenta_iva_credito;
+
+  const query = `IF NULLIF(LTRIM(RTRIM(@CuentaDebito)), '') IS NULL
+   OR NULLIF(LTRIM(RTRIM(@CuentaCredito)), '') IS NULL
+   OR @CuentaDebito = @CuentaCredito
+    THROW 50002, 'Indique dos cuentas de IVA distintas y no vacias.', 1;
+
+DECLARE @Hoy date = CONVERT(date, SYSUTCDATETIME() AT TIME ZONE 'UTC' AT TIME ZONE 'Argentina Standard Time');
+DECLARE @InicioMesActual date = DATEFROMPARTS(YEAR(@Hoy), MONTH(@Hoy), 1);
+
+IF @Anio IS NULL AND @Mes IS NULL
+BEGIN
+    SET @Anio = YEAR(@Hoy);
+    SET @Mes = MONTH(@Hoy);
+END;
+
+IF @Anio IS NULL OR @Mes IS NULL OR @Anio NOT BETWEEN 1753 AND 9999 OR @Mes NOT BETWEEN 1 AND 12
+    THROW 50001, 'Indique un anio valido y un mes del 1 al 12, o deje ambos en NULL.', 1;
+
+DECLARE @Desde date = DATEFROMPARTS(@Anio, @Mes, 1);
+DECLARE @Hasta date = CASE WHEN @Desde < @InicioMesActual THEN DATEADD(month, 1, @Desde)
+                           ELSE DATEADD(day, 1, @Hoy) END;
+
+;WITH Movimientos AS (
+    SELECT
+        a.CASI_DIVISION AS division,
+        NULLIF(LTRIM(RTRIM(d.DIVI_CUIT)), '') AS cuit,
+        r.RASI_CUENTA AS cuenta,
+        CASE WHEN r.RASI_SIGNO = 'D' THEN r.RASI_IMP_LOC ELSE 0 END AS debe,
+        CASE WHEN r.RASI_SIGNO = 'H' THEN r.RASI_IMP_LOC ELSE 0 END AS haber
+    FROM SIST_CASI AS a
+    INNER JOIN SIST_RASI AS r ON r.RASI_DIVISION = a.CASI_DIVISION
+        AND r.RASI_ASIENTO = a.CASI_ASIENTO
+    LEFT JOIN SIST_DIVI AS d ON d.DIVI_DIVISION = a.CASI_DIVISION
+    WHERE a.CASI_FECHA >= @Desde AND a.CASI_FECHA < @Hasta
+        AND a.CASI_FECHA_BAJA IS NULL
+        AND r.RASI_CUENTA IN (@CuentaDebito, @CuentaCredito)
+        AND (@Division IS NULL OR a.CASI_DIVISION = @Division)
+), Totales AS (
+    SELECT
+        cuit,
+        CASE WHEN cuit IS NULL THEN division END AS division_sin_cuit,
+        SUM(CASE WHEN cuenta = @CuentaDebito THEN debe ELSE 0 END) AS iva_debito_debe,
+        SUM(CASE WHEN cuenta = @CuentaDebito THEN haber ELSE 0 END) AS iva_debito_haber,
+        SUM(CASE WHEN cuenta = @CuentaCredito THEN debe ELSE 0 END) AS iva_credito_debe,
+        SUM(CASE WHEN cuenta = @CuentaCredito THEN haber ELSE 0 END) AS iva_credito_haber,
+        SUM(CASE WHEN cuenta = @CuentaDebito THEN haber - debe ELSE 0 END) AS iva_debito_neto,
+        SUM(CASE WHEN cuenta = @CuentaCredito THEN debe - haber ELSE 0 END) AS iva_credito_neto,
+        SUM(haber - debe) AS saldo_contable_mes
+    FROM Movimientos
+    GROUP BY cuit, CASE WHEN cuit IS NULL THEN division END
+)
+SELECT
+    @Desde AS periodo_desde,
+    DATEADD(day, -1, @Hasta) AS periodo_hasta,
+    cuit,
+    division_sin_cuit,
+    iva_debito_debe,
+    iva_debito_haber,
+    iva_credito_debe,
+    iva_credito_haber,
+    iva_debito_neto,
+    iva_credito_neto,
+    saldo_contable_mes
+FROM Totales
+ORDER BY cuit, division_sin_cuit;`;
+
+  let pool = await sql.connect(plataforma);
+  let getResponse = await pool
+    .request()
+    .input("Mes", sql.Int, mes)
+    .input("Anio", sql.Int, anio)
+    .input("Division", sql.Int, division)
+    .input("CuentaDebito", sql.VarChar, CuentaDebito)
+    .input("CuentaCredito", sql.VarChar, CuentaCredito)
+    .query(query);
+
+  return getResponse.recordset;
+}
+
 export default {
   getSTOC_CA02: getSTOC_CA02,
   getSTOC_CA03: getSTOC_CA03,
@@ -3721,4 +3805,5 @@ export default {
   getBuscarClientePorTelefono: getBuscarClientePorTelefono,
   getRotacionGeneralProductos: getRotacionGeneralProductos,
   detectarNuevosProductos: detectarNuevosProductos,
+  getSaldoIVAdelMes: getSaldoIVAdelMes,
 };
