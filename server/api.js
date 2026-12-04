@@ -2302,6 +2302,95 @@ router.route("/gf/saldoiva").get(async (req, res) => {
   }
 });
 
+router.route("/gf/saldoiva/parametros").get(async (req, res) => {
+  try {
+    const data = await Pg.get_gfparametrosiva();
+    res.status(200).json({
+      ok: true,
+      total: data.length,
+      rows: data,
+    });
+  } catch (error) {
+    console.error("Error en /api/gf/saldoiva/parametros:", error);
+    res.status(500).json({
+      ok: false,
+      message: "Ocurrió un error al obtener los parámetros de IVA",
+      error: error.message,
+    });
+  }
+});
+
+router.route("/gf/saldoiva/parametros").post(async (req, res) => {
+  try {
+    const { division, empresa, cuenta_iva_debito, cuenta_iva_credito } =
+      req.body;
+
+    const data = await Pg.insert_gfparametrosiva(
+      division,
+      empresa,
+      cuenta_iva_debito,
+      cuenta_iva_credito,
+    );
+    res.status(201).json({
+      ok: true,
+      message: "Agregados correctamente",
+      rows: data,
+    });
+  } catch (error) {
+    console.error("Error en /api/gf/saldoiva/parametros:", error);
+    res.status(500).json({
+      ok: false,
+      message: "Ocurrió un error al agregar los parámetros de IVA",
+      error: error.message,
+    });
+  }
+});
+
+router.route("/gf/saldoiva/parametros").put(async (req, res) => {
+  try {
+    const { division, empresa, cuenta_iva_debito, cuenta_iva_credito } =
+      req.body;
+
+    const data = await Pg.update_gfparametrosiva(
+      division,
+      empresa,
+      cuenta_iva_debito,
+      cuenta_iva_credito,
+    );
+    res.status(200).json({
+      ok: true,
+      message: "Parámetros de IVA actualizados correctamente",
+      rows: data,
+    });
+  } catch (error) {
+    console.error("Error en /api/gf/saldoiva/parametros:", error);
+    res.status(500).json({
+      ok: false,
+      message: "Ocurrió un error al actualizar los parámetros de IVA",
+      error: error.message,
+    });
+  }
+});
+
+router.route("/gf/saldoiva/parametros/:division").delete(async (req, res) => {
+  try {
+    const division = req.params.division;
+    const data = await Pg.delete_gfparametrosiva(division);
+    res.status(200).json({
+      ok: true,
+      message: "Parámetros de IVA eliminados correctamente",
+      rows: data,
+    });
+  } catch (error) {
+    console.error("Error en /api/gf/saldoiva/parametros/:division:", error);
+    res.status(500).json({
+      ok: false,
+      message: "Ocurrió un error al eliminar los parámetros de IVA",
+      error: error.message,
+    });
+  }
+});
+
 const httpPort = 8099;
 const httpsPort = 8090;
 

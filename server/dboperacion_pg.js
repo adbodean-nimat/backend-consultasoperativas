@@ -4332,15 +4332,14 @@ async function get_gfparametrosiva() {
 }
 
 async function update_gfparametrosiva(
-  id,
   division,
   empresa,
   cuenta_iva_debito,
   cuenta_iva_credito,
 ) {
   const result = await pool.query(
-    "UPDATE gf_parametros_iva SET division = $1, empresa = $2, cuenta_iva_debito = $3, cuenta_iva_credito = $4 WHERE id = $5 RETURNING *",
-    [division, empresa, cuenta_iva_debito, cuenta_iva_credito, id],
+    "UPDATE gf_parametros_iva SET empresa = $1, cuenta_iva_debito = $2, cuenta_iva_credito = $3 WHERE division = $4 RETURNING *",
+    [empresa, cuenta_iva_debito, cuenta_iva_credito, division],
   );
   return result.rows;
 }
@@ -4358,10 +4357,10 @@ async function insert_gfparametrosiva(
   return result.rows;
 }
 
-async function delete_gfparametrosiva(id) {
+async function delete_gfparametrosiva(division) {
   const result = await pool.query(
-    "DELETE FROM gf_parametros_iva WHERE id = $1",
-    [id],
+    "DELETE FROM gf_parametros_iva WHERE division = $1",
+    [division],
   );
   return result.rows;
 }
