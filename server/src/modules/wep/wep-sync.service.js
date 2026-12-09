@@ -66,6 +66,7 @@ const DELIVERY_UPSERT = `
     viaje_id,
     estado_erp,
     estado_id,
+    remitos,
     orden_secuencia,
     sincronizado_desde_erp_at,
     created_at,
@@ -73,7 +74,8 @@ const DELIVERY_UPSERT = `
   ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
-    $21, $22, $23, $24, $25, $26, $27, NULL, NOW(), NOW(), NOW()
+    $21, $22, $23, $24, $25, $26, $27, COALESCE($28::jsonb, '[]'::jsonb),
+    NULL, NOW(), NOW(), NOW()
   )
   ON CONFLICT (
     orden_preparacion_division,
@@ -103,6 +105,7 @@ const DELIVERY_UPSERT = `
     vehiculo_id = EXCLUDED.vehiculo_id,
     viaje_id = EXCLUDED.viaje_id,
     estado_erp = EXCLUDED.estado_erp,
+    remitos = COALESCE($28::jsonb, public.entregas.remitos, '[]'::jsonb),
     sincronizado_desde_erp_at = NOW(),
     updated_at = NOW()
   RETURNING (xmax = 0) AS insertada
@@ -112,6 +115,31 @@ function textOrNull(value) {
   if (value === null || value === undefined) return null;
   const text = String(value).trim();
   return text || null;
+}
+
+function serializeRemitos(value, orderNumber) {
+  if (value == null) return null;
+
+  let remitos;
+  try {
+    remitos = JSON.parse(value);
+  } catch (error) {
+    throw new Error(`RemitosJson no válido para la OP ${orderNumber}`, { cause: error });
+  }
+
+  if (!Array.isArray(remitos) || remitos.some((remito) => (
+    remito === null || typeof remito !== "object" ||
+    !/^\d+$/.test(String(remito.numero ?? ""))
+  ))) {
+    throw new Error(`RemitosJson debe contener una lista de remitos válidos para la OP ${orderNumber}`);
+  }
+
+  return JSON.stringify(remitos.map(({ division, sucursal, tipo, numero }) => ({
+    division: division ?? null,
+    sucursal: sucursal ?? null,
+    tipo: tipo ?? null,
+    numero,
+  })));
 }
 
 function dateOnly(value) {
@@ -460,6 +488,7 @@ export class WepSyncService {
           tripId,
           textOrNull(row.Estado),
           programmedStateId,
+          serializeRemitos(row.RemitosJson, item.orderNumber),
         ]);
         processed += 1;
         if (result.rows[0]?.insertada === true) inserted += 1;

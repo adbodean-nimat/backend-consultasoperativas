@@ -59,6 +59,21 @@ function row(overrides = {}) {
   };
 }
 
+test("devuelve los remitos por entrega y usa una lista vacía cuando faltan", () => {
+  const remitos = [
+    { division: 1, sucursal: 2, tipo: "RVP", numero: 123456 },
+    { division: 1, sucursal: 2, tipo: "RVP", numero: 123457 },
+  ];
+  const [viaje] = groupPwaViajes([
+    row({ remitos }),
+    row({ entrega_id: "102", orden_preparacion_numero: "12346", remitos: null }),
+  ]);
+
+  const [parada] = viaje.paradas;
+  assert.equal(parada.cantidadOrdenes, 2);
+  assert.deepEqual(parada.entregas.map((entrega) => entrega.remitos), [remitos, []]);
+});
+
 test("normaliza texto de parada sin alterar números y admite valores vacíos", () => {
   assert.equal(normalizeStopText(" Laprida   2405 "), "LAPRIDA 2405");
   assert.equal(normalizeStopText("concordia"), "CONCORDIA");

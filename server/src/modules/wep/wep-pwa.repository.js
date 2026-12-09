@@ -35,7 +35,8 @@ const PWA_VIAJES_QUERY = `
     e.hora_hasta,
     e.peso_calculado,
     e.volumen_calculado,
-    e.bultos_calculados
+    e.bultos_calculados,
+    e.remitos
   FROM public.viajes v
   INNER JOIN public.vehiculos vh
     ON vh.id = v.vehiculo_id
@@ -390,6 +391,7 @@ export function groupPwaViajes(rows) {
         codigo: row.estado_codigo,
         nombre: row.estado_nombre,
       },
+      remitos: row.remitos ?? [],
       bultos: numberOrNull(row.bultos_calculados),
       peso: numberOrNull(row.peso_calculado),
       volumen: numberOrNull(row.volumen_calculado),

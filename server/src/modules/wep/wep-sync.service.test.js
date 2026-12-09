@@ -89,6 +89,36 @@ const filters = {
   vuelta: null,
 };
 
+test("actualiza remitos por OP y distingue una lista vacía de un campo ausente", async () => {
+  const database = createDatabase();
+  const remitos = [
+    { division: 1, sucursal: 2, tipo: "RVP", numero: 123456 },
+    { division: 1, sucursal: 2, tipo: "RVP", numero: 123457 },
+  ];
+  const row = { ...sourceRow, RemitosJson: JSON.stringify(remitos) };
+  const service = createService(database, [row]);
+
+  await service.synchronize(filters);
+  row.RemitosJson = "[]";
+  await service.synchronize(filters);
+  delete row.RemitosJson;
+  await service.synchronize(filters);
+
+  const upserts = database.queries.filter(({ sql }) => sql.includes("INSERT INTO public.entregas"));
+  assert.deepEqual(upserts.map(({ params }) => params[27]), [
+    JSON.stringify(remitos), "[]", null,
+  ]);
+  assert.match(upserts[0].sql, /remitos = COALESCE\(\$28::jsonb, public\.entregas\.remitos, '\[\]'::jsonb\)/);
+});
+
+test("revierte la sincronización si el JSON de remitos no es válido", async () => {
+  const database = createDatabase();
+  const service = createService(database, [{ ...sourceRow, RemitosJson: "{" }]);
+
+  await assert.rejects(service.synchronize(filters), /RemitosJson no válido para la OP 123/);
+  assert.deepEqual(database.queries.slice(-2).map(({ sql }) => sql), ["ROLLBACK", "RELEASE"]);
+});
+
 test("lock ocupado omite ERP y libera la transacción", async () => {
   const database = createDatabase({ acquired: false });
   const service = new WepSyncService({

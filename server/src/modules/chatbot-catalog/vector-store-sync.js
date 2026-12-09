@@ -2,7 +2,14 @@ import cron from "node-cron";
 import OpenAI, { toFile } from "openai";
 import { ReportDropbox } from "../productos-web-report/report.dropbox.js";
 
-const filenames = ["faq.md", "nimat_conocimiento_general.md", "productos.json"];
+const institutionalFilename = "institutional-knowledge.json";
+const legacyInstitutionalName = /^nimat_institutional_[a-f0-9]{16}\.json$/;
+const filenames = [
+  "faq.md",
+  "nimat_conocimiento_general.md",
+  "productos.json",
+  institutionalFilename,
+];
 
 async function ignoreNotFound(operation) {
   try {
@@ -15,12 +22,28 @@ async function ignoreNotFound(operation) {
 async function listManagedFiles(openai, vectorStoreId) {
   const byName = new Map(filenames.map((name) => [name, []]));
   for await (const file of openai.vectorStores.files.list(vectorStoreId)) {
-    const name =
+    const filename =
       file.attributes?.nimat_dropbox_filename ??
       (await ignoreNotFound(() => openai.files.retrieve(file.id)))?.filename;
-    byName.get(name)?.push(file);
+    const source = file.attributes?.document_kind === "institutional" &&
+      legacyInstitutionalName.test(filename)
+      ? institutionalFilename
+      : filename;
+    byName.get(source)?.push(file);
   }
   return byName;
+}
+
+async function deleteIndexedFile(openai, vectorStoreId, fileId) {
+  // Si falla el borrado global, el vínculo permite reintentar en el próximo cron.
+  const result = await ignoreNotFound(() => openai.files.delete(fileId));
+  if (result) {
+    if (!result.deleted) throw new Error("OpenAI no confirmó la eliminación del archivo");
+    return;
+  }
+  await ignoreNotFound(() =>
+    openai.vectorStores.files.delete(fileId, { vector_store_id: vectorStoreId }),
+  );
 }
 
 async function syncFile({
@@ -43,8 +66,7 @@ async function syncFile({
   }
 
   const files = openai.vectorStores.files;
-  const detach = (id) =>
-    ignoreNotFound(() => files.delete(id, { vector_store_id: vectorStoreId }));
+  const isInstitutional = filename === institutionalFilename;
   const matching = existing.filter(
     (file) => file.attributes?.nimat_dropbox_hash === metadata.content_hash,
   );
@@ -55,7 +77,6 @@ async function syncFile({
     const options = { signal: AbortSignal.timeout(120_000) };
     current = matching.find((file) => file.status === "in_progress");
     if (!current) {
-      for (const file of matching) await detach(file.id);
       const bytes = await dropbox.download(
         path,
         metadata.rev,
@@ -76,6 +97,7 @@ async function syncFile({
             attributes: {
               nimat_dropbox_filename: filename,
               nimat_dropbox_hash: metadata.content_hash,
+              ...(isInstitutional ? { document_kind: "institutional" } : {}),
             },
           },
           options,
@@ -93,17 +115,23 @@ async function syncFile({
       current = await files.poll(vectorStoreId, current.id, options);
     }
     if (current.status !== "completed") {
-      await detach(current.id);
-      await ignoreNotFound(() => openai.files.delete(current.id));
+      await deleteIndexedFile(openai, vectorStoreId, current.id);
       throw new Error(
         `OpenAI no completó la indexación (${current.last_error?.code || current.status})`,
       );
     }
   }
 
-  // Desvincular las versiones anteriores de este store después de indexar la nueva.
+  if (isInstitutional && current.attributes?.document_kind !== "institutional") {
+    await files.update(current.id, {
+      vector_store_id: vectorStoreId,
+      attributes: { ...current.attributes, document_kind: "institutional" },
+    });
+  }
+
+  // El archivo anterior sigue disponible hasta que la nueva versión esté indexada.
   for (const file of existing) {
-    if (file.id !== current.id) await detach(file.id);
+    if (file.id !== current.id) await deleteIndexedFile(openai, vectorStoreId, file.id);
   }
   return needsIndexing;
 }
