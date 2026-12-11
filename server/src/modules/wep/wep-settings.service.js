@@ -114,6 +114,10 @@ export class WepSettingsService {
   }
   async token(runtime) { return runtime.encrypted_token ? this.decrypt(runtime.encrypted_token) : this.env.WEP_WHATSAPP_TOKEN || ""; }
   environmentTemplate(type) {
+    if (type === "correctivo") {
+      const name = this.env.WEP_WHATSAPP_TEMPLATE_CORRECTIVO?.trim() || "";
+      return { enabled: Boolean(name), name, language: this.env.WEP_WHATSAPP_TEMPLATE_CORRECTIVO_LANG || "es_AR" };
+    }
     if (type === "legacy") return { enabled: true, name: this.env.WEP_WHATSAPP_TEMPLATE_NAME || "", language: this.env.WEP_WHATSAPP_TEMPLATE_LANG || "es_AR" };
     if (type === "programmedTest") return { enabled: true, name: this.env.WEP_WHATSAPP_TEMPLATE_PROGRAMADA_TEST || this.env.WEP_WHATSAPP_TEMPLATE_PROGRAMADA || "",
       language: this.env.WEP_WHATSAPP_TEMPLATE_PROGRAMADA_TEST_LANG || this.env.WEP_WHATSAPP_TEMPLATE_PROGRAMADA_LANG || "es_AR" };

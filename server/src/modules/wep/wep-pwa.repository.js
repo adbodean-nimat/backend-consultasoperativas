@@ -36,7 +36,8 @@ const PWA_VIAJES_QUERY = `
     e.peso_calculado,
     e.volumen_calculado,
     e.bultos_calculados,
-    e.remitos
+    e.remitos,
+    COALESCE(mne.nombre, e.no_entregado_motivo) AS motivo_no_entrega
   FROM public.viajes v
   INNER JOIN public.vehiculos vh
     ON vh.id = v.vehiculo_id
@@ -44,6 +45,8 @@ const PWA_VIAJES_QUERY = `
     ON e.viaje_id = v.id
   LEFT JOIN public.entrega_estados ee
     ON ee.id = e.estado_id
+  LEFT JOIN public.motivos_no_entrega mne
+    ON mne.codigo = e.no_entregado_motivo
   WHERE v.fecha = $1::date
     AND v.vehiculo_id = $2
   ORDER BY
@@ -87,6 +90,7 @@ const PWA_ENTREGA_DETALLE_QUERY = `
     e.bultos_calculados,
     e.observacion_entrega,
     e.observaciones,
+    COALESCE(mne.nombre, e.no_entregado_motivo) AS motivo_no_entrega,
     vh.id AS vehiculo_id,
     vh.codigo_erp,
     vh.nombre AS vehiculo_nombre,
@@ -102,6 +106,8 @@ const PWA_ENTREGA_DETALLE_QUERY = `
     ON vh.id = e.vehiculo_id
   LEFT JOIN public.entrega_estados ee
     ON ee.id = e.estado_id
+  LEFT JOIN public.motivos_no_entrega mne
+    ON mne.codigo = e.no_entregado_motivo
   WHERE e.id = $1
     AND e.vehiculo_id = $2
 `;
@@ -392,6 +398,7 @@ export function groupPwaViajes(rows) {
         nombre: row.estado_nombre,
       },
       remitos: row.remitos ?? [],
+      motivoNoEntrega: row.motivo_no_entrega ?? null,
       bultos: numberOrNull(row.bultos_calculados),
       peso: numberOrNull(row.peso_calculado),
       volumen: numberOrNull(row.volumen_calculado),
@@ -421,6 +428,7 @@ export function mapPwaEntregaDetalle(row) {
       nombre: row.estado_nombre,
     },
     estadoErp: row.estado_erp,
+    motivoNoEntrega: row.motivo_no_entrega ?? null,
     ordenPreparacion: {
       division: row.orden_preparacion_division,
       tipo: row.orden_preparacion_tipo,
@@ -474,6 +482,16 @@ export function mapPwaEntregaDetalle(row) {
 export class WepPwaRepository {
   constructor({ postgresPool } = {}) {
     this.postgresPool = postgresPool || wepPostgresPool;
+  }
+
+  async listNoDeliveryReasons() {
+    const result = await this.postgresPool.query(
+      `SELECT codigo, nombre, requiere_observacion AS "requiereObservacion"
+       FROM public.motivos_no_entrega
+       WHERE activo
+       ORDER BY orden, codigo`,
+    );
+    return result.rows;
   }
 
   async getPwaViajes(fecha, vehiculoId) {

@@ -447,13 +447,319 @@ async function getM2Art(M2Art) {
 
 async function getComboArt(comboArt) {
   try {
+    let query = `
+    ;WITH
+/* ============================================================
+   1. Combo solicitado y vigente
+   ============================================================ */
+Combo AS
+(
+    SELECT
+        cb.CMBA_COMBO_ART,
+        cb.CMBA_NOMBRE,
+        cb.CMBA_OBSERVACION,
+        cb.CMBA_DESARMABLE,
+        a.ARTS_ARTICULO_EMP,
+        a.ARTS_NOMBRE,
+        cd.CMBD_UNIMED,
+        cd.CMBD_CANTIDAD,
+        cd.CMBD_POR_DESC,
+        cb.CMBA_FECHA_VIG_DESDE,
+        cb.CMBA_FECHA_VIG_HASTA
+    FROM VENT_CMBA AS cb WITH (NOLOCK)
+    INNER JOIN VENT_CMBD AS cd WITH (NOLOCK)
+        ON cd.CMBD_COMBO_ART = cb.CMBA_COMBO_ART
+    INNER JOIN STOC_ARTS AS a WITH (NOLOCK)
+        ON a.ARTS_ARTICULO = cd.CMBD_ARTICULO
+    WHERE cb.CMBA_COMBO_ART = @combo_Art
+      AND
+      (
+          cb.CMBA_FECHA_VIG_HASTA >= CONVERT(DATE, GETDATE())
+          OR cb.CMBA_FECHA_VIG_HASTA IS NULL
+      )
+),
+
+/* ============================================================
+   2. Precios de lista 1, de artículos habilitados para venta
+   Se limita la búsqueda a los artículos del combo.
+   ============================================================ */
+PreciosOrigen AS
+(
+    SELECT DISTINCT
+        a.ARTS_ARTICULO_EMP,
+        a.ARTS_NOMBRE,
+        p.ARPV_ARTICULO,
+        p.ARPV_LISTA_PRECVTA,
+        p.ARPV_PRECIO_VTA,
+        p.ARPV_MONEDA,
+        ci.CIMP_TASA,
+        a.ARTS_CLASIF_2,
+        c2.CA02_NOMBRE,
+        a.ARTS_CLASIF_3,
+        a.ARTS_UNIMED_HOMSTO,
+        a.ARTS_FACTOR_HOMSTO
+    FROM VENT_ARPV AS p WITH (NOLOCK)
+    INNER JOIN STOC_ARTS AS a WITH (NOLOCK)
+        ON a.ARTS_ARTICULO = p.ARPV_ARTICULO
+    INNER JOIN STOC_CA02 AS c2 WITH (NOLOCK)
+        ON c2.CA02_CLASIF_2 = a.ARTS_CLASIF_2
+    INNER JOIN VENT_ARVI AS ai WITH (NOLOCK)
+        ON ai.ARVI_ARTICULO = p.ARPV_ARTICULO
+    INNER JOIN SIST_CIMP AS ci WITH (NOLOCK)
+        ON ci.CIMP_CATEGORIA_IMP = ai.ARVI_CATEGORIA_IMP
+       AND ci.CIMP_IMPUESTO = ai.ARVI_IMPUESTO
+    WHERE p.ARPV_LISTA_PRECVTA = 1
+      AND EXISTS
+      (
+          SELECT 1
+          FROM STOC_ARVE AS av WITH (NOLOCK)
+          WHERE av.ARVE_ARTICULO = p.ARPV_ARTICULO
+            AND av.ARVE_BLOQUEO_VENTA = 0
+      )
+      AND EXISTS
+      (
+          SELECT 1
+          FROM Combo AS c
+          WHERE c.ARTS_ARTICULO_EMP = a.ARTS_ARTICULO_EMP
+      )
+),
+PreciosBase AS
+(
+    SELECT
+        ARTS_ARTICULO_EMP,
+        ARPV_MONEDA,
+        ARTS_CLASIF_2 AS Clas_Art_2,
+        ARTS_CLASIF_3 AS Clas_Art_3,
+        CAST(
+            ARPV_PRECIO_VTA AS DECIMAL(14,2)
+        ) AS PrecioVenta,
+        CAST(
+            CIMP_TASA AS DECIMAL(7,4)
+        ) AS TasaIVA,
+        CAST(
+            ARTS_FACTOR_HOMSTO AS DECIMAL(20,12)
+        ) AS FactorHomStock,
+        CASE
+            WHEN ARTS_CLASIF_3 IN
+                 ('0007', '0005', '0003', '0016', '0004')
+                THEN 1
+            ELSE 0
+        END AS CalculaPorM2
+    FROM PreciosOrigen
+),
+
+/* ============================================================
+   3. Última fecha de cotización por moneda utilizada
+   Se conserva el criterio original de moneda de origen.
+   ============================================================ */
+UltimaFechaCotizacion AS
+(
+    SELECT
+        c.COTI_MONEDA1,
+        MAX(c.COTI_FECHA) AS FechaCotizacion
+    FROM SIST_COTI AS c WITH (NOLOCK)
+    WHERE c.COTI_FECHA < GETDATE()
+      AND EXISTS
+      (
+          SELECT 1
+          FROM PreciosBase AS p
+          WHERE p.ARPV_MONEDA = c.COTI_MONEDA1
+      )
+    GROUP BY
+        c.COTI_MONEDA1
+),
+
+/* ============================================================
+   4. Conversión a pesos
+   Sin cotización: se utiliza el precio original.
+   ============================================================ */
+PreciosPesos AS
+(
+    SELECT
+        p.ARTS_ARTICULO_EMP,
+        p.Clas_Art_2,
+        p.Clas_Art_3,
+        p.TasaIVA,
+        p.FactorHomStock,
+        p.CalculaPorM2,
+        CASE
+            WHEN c.COTI_COTIZACION IS NOT NULL
+                THEN p.PrecioVenta * c.COTI_COTIZACION
+            ELSE p.PrecioVenta
+        END AS PrecioBasePesos
+    FROM PreciosBase AS p
+    LEFT JOIN UltimaFechaCotizacion AS uc
+        ON uc.COTI_MONEDA1 = p.ARPV_MONEDA
+    LEFT JOIN SIST_COTI AS c WITH (NOLOCK)
+        ON c.COTI_MONEDA1 = p.ARPV_MONEDA
+       AND c.COTI_FECHA = uc.FechaCotizacion
+),
+
+/* ============================================================
+   5. Precio con IVA, expresado por m² o por unidad
+   Se aplica el factor antes del redondeo.
+   ============================================================ */
+PreciosConIVA AS
+(
+    SELECT
+        ARTS_ARTICULO_EMP,
+        Clas_Art_2,
+        Clas_Art_3,
+        PrecioBasePesos * (1 + TasaIVA / 100) AS PrecioListaIVA,
+        CASE
+            WHEN CalculaPorM2 = 1 THEN FactorHomStock
+            ELSE CAST(1 AS DECIMAL(20,12))
+        END AS FactorPrecio
+    FROM PreciosPesos
+),
+PreciosFinales AS
+(
+    SELECT
+        ARTS_ARTICULO_EMP,
+        Clas_Art_2,
+        Clas_Art_3,
+        CAST(
+            ROUND(
+                PrecioListaIVA * FactorPrecio,
+                2
+            )
+            AS DECIMAL(14,2)
+        ) AS Pre_M2_UN_Lista_con_IVA_L1
+    FROM PreciosConIVA
+),
+PreciosContado AS
+(
+    /* Mantiene el orden de operaciones del original:
+       precio base × 0.8 × IVA × factor, antes de redondear. */
+    SELECT
+        ARTS_ARTICULO_EMP,
+        CAST(
+            ROUND(
+                PrecioBasePesos
+                * 0.8
+                * (1 + TasaIVA / 100)
+                * CASE
+                      WHEN CalculaPorM2 = 1 THEN FactorHomStock
+                      ELSE CAST(1 AS DECIMAL(20,12))
+                  END,
+                2
+            )
+            AS DECIMAL(14,2)
+        ) AS Pre_M2_UN_Cdo_con_IVA_L1,
+        Clas_Art_2,
+        Clas_Art_3
+    FROM PreciosPesos
+)
+
+/* ============================================================
+   6. Resultado del combo
+   ============================================================ */
+SELECT
+    c.CMBA_COMBO_ART,
+    c.CMBA_NOMBRE,
+    c.CMBA_OBSERVACION,
+    c.CMBA_DESARMABLE,
+
+    CASE
+        WHEN c.CMBA_DESARMABLE = 1
+            THEN 'Desarmable: este ítem se puede vender solo sin cantidad mínima'
+        ELSE 'No desarmable: es posible que este ítem se venda en conjunto con otro ítem y/o se deba ajustar a una cantidad mínima. Consultar'
+    END AS Desarmable,
+
+    c.ARTS_ARTICULO_EMP,
+    c.ARTS_NOMBRE,
+    c.CMBD_UNIMED,
+    c.CMBD_CANTIDAD,
+    c.CMBD_POR_DESC,
+    c.CMBA_FECHA_VIG_DESDE,
+    c.CMBA_FECHA_VIG_HASTA AS Fecha_vigencia_hasta,
+    p.Clas_Art_2,
+    p.Clas_Art_3,
+
+    CAST(
+        ROUND(
+            p.PrecioBasePesos
+            * (1 + p.TasaIVA / 100)
+            * f.FactorPrecio,
+            2
+        )
+        AS DECIMAL(14,2)
+    ) AS Pre_M2_UN_Lista_con_IVA_L1,
+
+    contado.Pre_M2_UN_Cdo_con_IVA_L1,
+
+    CAST(
+        ROUND(
+            contado.Pre_M2_UN_Cdo_con_IVA_L1
+            * (1 - c.CMBD_POR_DESC / 100),
+            0
+        )
+        AS DECIMAL(14,0)
+    ) AS Pre_M2_UN_Cdo_con_IVA_L1_Redond_con_dto_combo,
+
+    CASE
+        WHEN c.CMBD_CANTIDAD > 1 THEN
+            N'Si compras '
+            + CAST(
+                CAST(c.CMBD_CANTIDAD AS DECIMAL(14,0))
+                AS NVARCHAR(30)
+            )
+            + N' unidades, te ganas un descuento del '
+            + CAST(
+                CAST(c.CMBD_POR_DESC AS DECIMAL(14,1))
+                AS NVARCHAR(30)
+            )
+            + N'% y accedes a la oferta de...'
+        ELSE
+            N'Si compras sólo '
+            + CAST(
+                CAST(c.CMBD_CANTIDAD AS DECIMAL(14,0))
+                AS NVARCHAR(30)
+            )
+            + N' unidad, te ganas un descuento del '
+            + CAST(
+                CAST(c.CMBD_POR_DESC AS DECIMAL(14,2))
+                AS NVARCHAR(30)
+            )
+            + N'% y accedes a la oferta de...'
+    END AS Texto_presentacion
+
+FROM Combo AS c
+
+LEFT JOIN PreciosPesos AS p
+    ON p.ARTS_ARTICULO_EMP = c.ARTS_ARTICULO_EMP
+
+OUTER APPLY
+(
+    SELECT
+        CASE
+            WHEN p.CalculaPorM2 = 1 THEN p.FactorHomStock
+            ELSE CAST(1 AS DECIMAL(20,12))
+        END AS FactorPrecio
+) AS f
+
+OUTER APPLY
+(
+    SELECT
+        CAST(
+            ROUND(
+                p.PrecioBasePesos
+                * 0.8
+                * (1 + p.TasaIVA / 100)
+                * f.FactorPrecio,
+                2
+            )
+            AS DECIMAL(14,2)
+        ) AS Pre_M2_UN_Cdo_con_IVA_L1
+) AS contado
+
+ORDER BY
+    c.CMBA_COMBO_ART;`;
     let pool = await sql.connect(plataforma);
     let ComboxArt = await pool
       .request()
       .input("combo_Art", sql.Int, comboArt)
-      .query(
-        "DECLARE @COTI_MONE TABLE(COTI_COTIZACION DECIMAL(14,5), COTI_FECHA DATETIME, COTI_MONEDA1 VARCHAR(3), COTI_MONEDA2 VARCHAR(3)) INSERT INTO @COTI_MONE SELECT SIST_COTI.COTI_COTIZACION, SIST_COTI.COTI_FECHA, SIST_COTI.COTI_MONEDA1, SIST_COTI.COTI_MONEDA2 FROM SIST_COTI WITH(NOLOCK) WHERE SIST_COTI.COTI_FECHA < GETDATE() DECLARE @Lista_precio_1 TABLE(ARTS_ARTICULO_EMP VARCHAR(30) ,ARTS_NOMBRE VARCHAR(70) ,ARPV_ARTICULO INT ,ARPV_LISTA_PRECVTA INT ,ARPV_PRECIO_VTA DECIMAL(14,2) ,ARPV_MONEDA VARCHAR(3) ,MaxDeCOTI_FECHA DATETIME ,CIMP_TASA DECIMAL (7,4) ,Clas_Art_2 VARCHAR(10) ,CA02_NOMBRE VARCHAR(30) ,ARTS_UNIMED_HOMSTO VARCHAR(3) ,ARTS_FACTOR_HOMSTO DECIMAL(20,12) ,ARVE_BLOQUEO_VENTA DECIMAL(1,0)) INSERT INTO @Lista_precio_1 SELECT STOC_ARTS.ARTS_ARTICULO_EMP ,STOC_ARTS.ARTS_NOMBRE ,VENT_ARPV.ARPV_ARTICULO ,VENT_ARPV.ARPV_LISTA_PRECVTA ,VENT_ARPV.ARPV_PRECIO_VTA ,VENT_ARPV.ARPV_MONEDA ,Max([@COTI_MONE].COTI_FECHA) AS MaxDeCOTI_FECHA ,SIST_CIMP.CIMP_TASA ,STOC_ARTS.ARTS_CLASIF_2 AS [Clas_Art_2] ,STOC_CA02.CA02_NOMBRE ,STOC_ARTS.ARTS_UNIMED_HOMSTO ,STOC_ARTS.ARTS_FACTOR_HOMSTO ,STOC_ARVE.ARVE_BLOQUEO_VENTA FROM (STOC_CA02 WITH (NOLOCK) INNER JOIN (STOC_ARTS WITH (NOLOCK) INNER JOIN (((VENT_ARPV WITH (NOLOCK) LEFT JOIN @COTI_MONE ON VENT_ARPV.ARPV_MONEDA = [@COTI_MONE].COTI_MONEDA1) INNER JOIN VENT_ARVI WITH (NOLOCK) ON VENT_ARPV.ARPV_ARTICULO = VENT_ARVI.ARVI_ARTICULO) INNER JOIN SIST_CIMP WITH (NOLOCK) ON (VENT_ARVI.ARVI_CATEGORIA_IMP = SIST_CIMP.CIMP_CATEGORIA_IMP) AND (VENT_ARVI.ARVI_IMPUESTO = SIST_CIMP.CIMP_IMPUESTO)) ON STOC_ARTS.ARTS_ARTICULO = VENT_ARPV.ARPV_ARTICULO) ON STOC_CA02.CA02_CLASIF_2 = STOC_ARTS.ARTS_CLASIF_2) INNER JOIN STOC_ARVE WITH (NOLOCK) ON VENT_ARPV.ARPV_ARTICULO = STOC_ARVE.ARVE_ARTICULO GROUP BY STOC_ARTS.ARTS_ARTICULO_EMP ,STOC_ARTS.ARTS_NOMBRE ,VENT_ARPV.ARPV_ARTICULO ,VENT_ARPV.ARPV_LISTA_PRECVTA ,VENT_ARPV.ARPV_PRECIO_VTA ,VENT_ARPV.ARPV_MONEDA ,SIST_CIMP.CIMP_TASA ,STOC_ARTS.ARTS_CLASIF_2 ,STOC_CA02.CA02_NOMBRE ,STOC_ARTS.ARTS_UNIMED_HOMSTO ,STOC_ARTS.ARTS_FACTOR_HOMSTO ,STOC_ARVE.ARVE_BLOQUEO_VENTA HAVING (((VENT_ARPV.ARPV_LISTA_PRECVTA)=1) AND ((STOC_ARVE.ARVE_BLOQUEO_VENTA)=0)) ORDER BY Max([@COTI_MONE].COTI_FECHA) DECLARE @Lista_precio_2 TABLE(ARTS_ARTICULO_EMP VARCHAR(30) ,ARTS_NOMBRE VARCHAR(70) ,ARPV_ARTICULO INT ,ARPV_LISTA_PRECVTA INT ,ARPV_PRECIO_VTA DECIMAL(14,2) ,ARPV_MONEDA VARCHAR(3) ,MaxDeCOTI_FECHA DATETIME ,CIMP_TASA DECIMAL (7,4) ,Clas_Art_2 VARCHAR(10) ,CA02_NOMBRE VARCHAR(30) ,ARTS_UNIMED_HOMSTO VARCHAR(3) ,ARTS_FACTOR_HOMSTO DECIMAL(20,12) ,Precio_base_pesos_SI DECIMAL(14,2) ,Pre_Lista_con_IVA_L1 DECIMAL(14,2) ,Pre_Cdo_con_IVA_L1 DECIMAL(14,2) ,M2xCaja DECIMAL(14,3) ,Pre_M2_UN_Lista_con_IVA_L1 DECIMAL(14,2) ,Pre_M2_UN_Cdo_con_IVA_L1 DECIMAL(14,2) ,Pre_M2_UN_Cdo_con_IVA_L1_Redond DECIMAL(14,0)) INSERT INTO @Lista_precio_2 SELECT [@Lista_precio_1].ARTS_ARTICULO_EMP ,[@Lista_precio_1].ARTS_NOMBRE ,[@Lista_precio_1].ARPV_ARTICULO ,[@Lista_precio_1].ARPV_LISTA_PRECVTA ,[@Lista_precio_1].ARPV_PRECIO_VTA ,[@Lista_precio_1].ARPV_MONEDA ,SIST_COTI.COTI_COTIZACION ,[@Lista_precio_1].CIMP_TASA ,[@Lista_precio_1].[Clas_Art_2] ,[@Lista_precio_1].CA02_NOMBRE ,[@Lista_precio_1].ARTS_UNIMED_HOMSTO ,[@Lista_precio_1].ARTS_FACTOR_HOMSTO ,(CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END) AS [Precio_base_pesos_SI] ,Round((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*(1+[CIMP_TASA]/100) ,2) AS [Pre_Lista_con_IVA_L1] ,Round((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100) ,2) AS [Pre_Cdo_con_IVA_L1] ,IIf([@Lista_precio_1].[Clas_Art_2]='0004',Round(1/[ARTS_FACTOR_HOMSTO],2) ,0) AS [M2xCaja] ,IIf([@Lista_precio_1].[Clas_Art_2]='0004',Round(((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*(1+[CIMP_TASA]/100))*[ARTS_FACTOR_HOMSTO],2) ,Round((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*(1+[CIMP_TASA]/100) ,2)) AS [Pre_M2_UN_Lista_con_IVA_L1] ,IIf([@Lista_precio_1].[Clas_Art_2]='0004',Round(((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100))*[ARTS_FACTOR_HOMSTO],2) ,Round((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100) ,2)) AS [Pre_M2_UN_Cdo_con_IVA_L1] ,ROUND(IIf((IIf([@Lista_precio_1].[Clas_Art_2]='0004',Round(((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100))*[ARTS_FACTOR_HOMSTO],2) ,Round((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100) ,2)))-(IIf([@Lista_precio_1].[Clas_Art_2]='0004',Round(((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100))*[ARTS_FACTOR_HOMSTO],2) ,Round((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100) ,2)))=0,(IIf([@Lista_precio_1].[Clas_Art_2]='0004',Round(((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100))*[ARTS_FACTOR_HOMSTO],2) ,Round((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100) ,2))),(IIf([@Lista_precio_1].[Clas_Art_2]='0004',Round(((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100))*[ARTS_FACTOR_HOMSTO],2) ,Round((CASE WHEN COTI_COTIZACION = [COTI_COTIZACION] THEN ([ARPV_PRECIO_VTA]*[COTI_COTIZACION]) ELSE [ARPV_PRECIO_VTA] END)*0.8*(1+[CIMP_TASA]/100) ,2)))+1),0) AS [Pre_M2_UN_Cdo_con_IVA_L1_Redond] FROM @Lista_precio_1 LEFT JOIN SIST_COTI WITH (NOLOCK) ON ([@Lista_precio_1].MaxDeCOTI_FECHA = SIST_COTI.COTI_FECHA) AND ([@Lista_precio_1].ARPV_MONEDA = SIST_COTI.COTI_MONEDA1) SELECT VENT_CMBA.CMBA_COMBO_ART ,VENT_CMBA.CMBA_NOMBRE ,VENT_CMBA.CMBA_OBSERVACION ,VENT_CMBA.CMBA_DESARMABLE ,IIf([CMBA_DESARMABLE]=1,'Desarmable: este ítem se puede vender solo sin cantidad mínima','No desarmable: es posible que este ítem se venda en conjunto con otro ítem y/o se deba ajustar a una cantida mínima. Consultar') AS [Desarmable] ,STOC_ARTS.ARTS_ARTICULO_EMP ,STOC_ARTS.ARTS_NOMBRE ,VENT_CMBD.CMBD_UNIMED ,VENT_CMBD.CMBD_CANTIDAD ,VENT_CMBD.CMBD_POR_DESC ,VENT_CMBA.CMBA_FECHA_VIG_DESDE ,VENT_CMBA.CMBA_FECHA_VIG_HASTA AS [Fecha_vigencia_hasta] ,[@Lista_precio_2].[Clas_Art_2] ,[@Lista_precio_2].[Pre_M2_UN_Lista_con_IVA_L1] ,[@Lista_precio_2].[Pre_M2_UN_Cdo_con_IVA_L1] ,CAST(ROUND(IIf(([@Lista_precio_2].[Pre_M2_UN_Cdo_con_IVA_L1])*(1-[CMBD_POR_DESC]/100)-[@Lista_precio_2].[Pre_M2_UN_Cdo_con_IVA_L1]*(1-[CMBD_POR_DESC]/100)=0,[@Lista_precio_2].[Pre_M2_UN_Cdo_con_IVA_L1]*(1-[CMBD_POR_DESC]/100) ,[@Lista_precio_2].[Pre_M2_UN_Cdo_con_IVA_L1]*(1-[CMBD_POR_DESC]/100)+1),0) AS DECIMAL(14,0)) AS [Pre_M2_UN_Cdo_con_IVA_L1_Redond_con_dto_combo] ,IIf(VENT_CMBD.[CMBD_CANTIDAD]>1,'Si compras ' + CAST(CAST([CMBD_CANTIDAD] AS DECIMAL(14,0)) AS NVARCHAR) + ' unidades, te ganas un descuento del ' + CAST(CAST([CMBD_POR_DESC] AS DECIMAL(14,1)) AS NVARCHAR) + '% y accedes a la oferta de...','Si compras sólo ' + CAST(CAST([CMBD_CANTIDAD] AS DECIMAL(14,0)) AS NVARCHAR) + ' unidad, te ganas un descuento del ' + CAST(CAST([CMBD_POR_DESC] AS DECIMAL(14,2)) AS NVARCHAR) + '% y accedes a la oferta de...') AS [Texto_presentacion] FROM ((VENT_CMBD WITH (NOLOCK) INNER JOIN VENT_CMBA WITH (NOLOCK) ON VENT_CMBD.CMBD_COMBO_ART = VENT_CMBA.CMBA_COMBO_ART) INNER JOIN STOC_ARTS WITH (NOLOCK) ON VENT_CMBD.CMBD_ARTICULO = STOC_ARTS.ARTS_ARTICULO) LEFT JOIN @Lista_precio_2 ON STOC_ARTS.ARTS_ARTICULO_EMP = [@Lista_precio_2].ARTS_ARTICULO_EMP WHERE (((VENT_CMBA.CMBA_COMBO_ART)=@combo_Art) AND ((VENT_CMBA.CMBA_FECHA_VIG_HASTA)>=CONVERT(date, GETDATE()) OR (VENT_CMBA.CMBA_FECHA_VIG_HASTA) Is Null)) ORDER BY VENT_CMBA.CMBA_COMBO_ART",
-      );
+      .query(query);
     return ComboxArt.recordsets;
   } catch (error) {
     console.error(error);

@@ -212,6 +212,11 @@ export class WepClientNoticeRepository {
          SET template_name = $1,
              message_id = $2,
              estado = 'ENVIADO',
+             metadata = jsonb_build_object(
+               'correctivoDestino', telefono_destino,
+               'correctivoPrueba', $6::text,
+               'correctivoEntregas', jsonb_build_array(entrega_id::text)
+             ),
              error_codigo = NULL,
              error_detalle = NULL,
              enviado_at = NOW()
@@ -220,7 +225,7 @@ export class WepClientNoticeRepository {
            AND tipo = $5
            AND estado = 'PENDIENTE'
          RETURNING enviado_at`,
-        [templateName, messageId, notificationId, entregaId, NOTICE_TYPE],
+        [templateName, messageId, notificationId, entregaId, NOTICE_TYPE, testRecipient()],
       );
       const sentAt = notificationResult.rows[0]?.enviado_at;
       if (!sentAt) {

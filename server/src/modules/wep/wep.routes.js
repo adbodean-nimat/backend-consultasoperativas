@@ -528,6 +528,20 @@ export function createWepRouter({
 
   router.use("/pwa", wepAuth);
 
+  const listNoDeliveryReasons = () => pwaRepository.listNoDeliveryReasons();
+
+  router.get("/pwa/motivos-no-entrega", async (_request, response) => {
+    try {
+      return response.json({ ok: true, motivos: await listNoDeliveryReasons() });
+    } catch (error) {
+      console.error("[WEP PWA] Error consultando motivos de no entrega:", error);
+      return response.status(500).json({
+        ok: false,
+        message: "No se pudieron cargar los motivos de no entrega.",
+      });
+    }
+  });
+
   router.get("/pwa/viajes", async (request, response) => {
     try {
       // `vehiculo` queda aceptado sólo por compatibilidad; la autoridad es el
@@ -808,7 +822,7 @@ export function createWepRouter({
 
       try {
         id = validatePwaEntregaId(request.params.id);
-        const payload = validatePwaNoEntregadoBody(request.body);
+        const payload = await validatePwaNoEntregadoBody(request.body, listNoDeliveryReasons);
         console.log(`[WEP PWA] Marcando no entregada id=${id}`);
 
         const entrega = await nonDeliveryService.markAsNotDelivered(
@@ -960,7 +974,7 @@ export function createWepRouter({
       try {
         const viajeId = validatePwaViajeId(request.params.viajeId);
         const grupoId = validatePwaStopGroupId(request.params.grupoId);
-        const payload = validatePwaNoEntregadoBody(request.body);
+        const payload = await validatePwaNoEntregadoBody(request.body, listNoDeliveryReasons);
         const parada = await stopActionsService.markStopNotDelivered(
           viajeId,
           grupoId,

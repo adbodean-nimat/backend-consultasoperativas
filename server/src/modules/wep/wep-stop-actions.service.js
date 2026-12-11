@@ -1,4 +1,4 @@
-import { withNotificationRouting } from "./wep-notification-context.js";
+import { testRecipient, withNotificationRouting } from "./wep-notification-context.js";
 import { resolveStopOrders } from "./wep-stop-orders.util.js";
 import { enviarTemplateEntregaEnCaminoConEta } from "../../services/whatsapp.service.js";
 import wepSettings from "./wep-settings.service.js";
@@ -353,6 +353,8 @@ export class WepStopActionsService {
       metadata: {
         pedidoPrincipal,
         otrosPedidos,
+        correctivoDestino: reservation.telefonoDestino,
+        correctivoPrueba: testRecipient(),
         etaMinutosCalculado: etaCalculated,
         etaMinutosEnviado: etaSent,
         distanciaMetros: Math.round(route.distanceMeters),

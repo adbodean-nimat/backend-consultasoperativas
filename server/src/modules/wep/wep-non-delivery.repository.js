@@ -1,4 +1,5 @@
 import wepPostgresPool from "./wep-postgres.js";
+import { queueCorrectiveNotice } from "./wep-corrective-notice.js";
 
 const DELIVERY_CONTEXT_QUERY = `
   SELECT
@@ -205,6 +206,7 @@ export class WepNonDeliveryRepository {
         ],
       );
 
+      await queueCorrectiveNotice(client, [entregaId]);
       await client.query("COMMIT");
       transactionStarted = false;
 

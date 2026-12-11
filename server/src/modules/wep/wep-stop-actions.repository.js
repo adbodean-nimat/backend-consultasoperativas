@@ -1,4 +1,5 @@
 import wepPostgresPool from "./wep-postgres.js";
+import { queueCorrectiveNotice } from "./wep-corrective-notice.js";
 import {
   normalizeAvailablePhone,
   WepPwaEntregaNoticeConflictError,
@@ -406,6 +407,7 @@ export class WepStopActionsRepository {
         delivery.estado_nombre = targetState.nombre;
       }
 
+      if (!isDelivery) await queueCorrectiveNotice(client, ids);
       await client.query("COMMIT");
       transactionStarted = false;
       return buildStopSummary(grupoId, context.entregas, ids.length);
@@ -571,7 +573,10 @@ export class WepStopActionsRepository {
            AND tipo = $6
            AND estado = 'PENDIENTE'
          RETURNING enviado_at`,
-        [templateName, messageId, metadata, notificationId, anchorId, NOTICE_TYPE],
+        [templateName, messageId, {
+          ...metadata,
+          correctivoEntregas: operable.map((delivery) => String(delivery.entrega_id)),
+        }, notificationId, anchorId, NOTICE_TYPE],
       );
       const sentAt = notificationResult.rows[0]?.enviado_at;
       if (!sentAt) {

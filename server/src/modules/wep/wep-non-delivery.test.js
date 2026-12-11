@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import express from "express";
-import { WEP_NO_ENTREGA_MOTIVOS } from "./wep-non-delivery.constants.js";
 import {
   WepNonDeliveryRepository,
   WepPwaNoDeliveryNotFoundError,
@@ -120,19 +119,6 @@ function createNonDeliveryDatabase({
     pool: { connect: async () => client },
   };
 }
-
-test("centraliza la lista fija de motivos permitidos", () => {
-  assert.deepEqual(WEP_NO_ENTREGA_MOTIVOS, [
-    "CLIENTE_AUSENTE",
-    "DOMICILIO_CERRADO",
-    "DIRECCION_INCORRECTA",
-    "CLIENTE_RECHAZA",
-    "SIN_ACCESO",
-    "PROBLEMA_DE_CARGA",
-    "OTRO",
-  ]);
-  assert.equal(Object.isFrozen(WEP_NO_ENTREGA_MOTIVOS), true);
-});
 
 test("consulta contexto con entrega, estado, viaje y vehículo", async () => {
   let received;
@@ -497,7 +483,19 @@ async function postNoEntregado(id, body, nonDeliveryService) {
   app.use(express.json());
   app.use(
     "/api/wep",
-    createWepRouter({ nonDeliveryService, wepAuth: testAuth }),
+    createWepRouter({
+      nonDeliveryService,
+      wepAuth: testAuth,
+      pwaRepository: {
+        async listNoDeliveryReasons() {
+          return [
+            { codigo: "SIN_ACCESO", nombre: "Sin acceso", requiereObservacion: false },
+            { codigo: "DANOS_EN_TRASLADO", nombre: "Daños en traslado", requiereObservacion: false },
+            { codigo: "OTRO", nombre: "Otros", requiereObservacion: true },
+          ];
+        },
+      },
+    }),
   );
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
@@ -535,14 +533,14 @@ test("POST no-entregado devuelve la respuesta esperada", async () => {
   const result = await postNoEntregado(
     101,
     {
-      motivo: " CLIENTE_AUSENTE ",
+      motivo: " DANOS_EN_TRASLADO ",
       observacion: " Se llamó y no respondió ",
     },
     {
       async markAsNotDelivered(id, payload) {
         assert.equal(id, 101);
         assert.deepEqual(payload, {
-          motivo: "CLIENTE_AUSENTE",
+          motivo: "DANOS_EN_TRASLADO",
           observacion: "Se llamó y no respondió",
         });
         return entrega;
@@ -583,7 +581,7 @@ test("POST no-entregado valida id, motivo y observación", async () => {
     });
   }
 
-  for (const body of [undefined, {}, { motivo: 1 }, { motivo: "LIBRE" }]) {
+  for (const body of [undefined, {}, { motivo: 1 }, { motivo: "LIBRE" }, { motivo: "CLIENTE_AUSENTE" }]) {
     const result = await postNoEntregado(101, body, service);
     assert.deepEqual(result, {
       status: 400,
@@ -600,7 +598,7 @@ test("POST no-entregado valida id, motivo y observación", async () => {
     status: 400,
     body: {
       ok: false,
-      message: "Debe indicar una observación para el motivo OTRO",
+      message: "Debe indicar una observación para el motivo Otros",
     },
   });
 
@@ -642,7 +640,7 @@ test("POST no-entregado valida id, motivo y observación", async () => {
 test("POST no-entregado mapea inexistencia y conflictos", async () => {
   const missing = await postNoEntregado(
     999,
-    { motivo: "CLIENTE_AUSENTE" },
+    { motivo: "SIN_ACCESO" },
     {
       async markAsNotDelivered() {
         throw new WepPwaNoDeliveryNotFoundError("Entrega no encontrada");
@@ -660,7 +658,7 @@ test("POST no-entregado mapea inexistencia y conflictos", async () => {
   ]) {
     const conflict = await postNoEntregado(
       101,
-      { motivo: "CLIENTE_AUSENTE" },
+      { motivo: "SIN_ACCESO" },
       {
         async markAsNotDelivered() {
           throw new WepPwaNoDeliveryStateConflictError(message);

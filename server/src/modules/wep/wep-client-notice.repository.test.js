@@ -256,6 +256,7 @@ test("confirma notificación, estado y evento en una sola transacción", async (
     40,
     101,
     "EN_CAMINO",
+    null,
   ]);
   const deliveryUpdate = queries.find(({ sql }) =>
     sql.startsWith("UPDATE public.entregas"),

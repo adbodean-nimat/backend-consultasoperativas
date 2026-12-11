@@ -49,6 +49,7 @@ import wepRouter from "./src/modules/wep/wep.routes.js";
 import wepAdminRouter from "./src/modules/wep/wep-admin.routes.js";
 import wepSyncScheduler from "./src/modules/wep/wep-sync-scheduler.js";
 import wepProgrammedScheduler from "./src/modules/wep/wep-programmed-scheduler.js";
+import wepCorrectiveNoticeWorker from "./src/modules/wep/wep-corrective-notice.js";
 import wepSettingsRuntime from "./src/modules/wep/wep-settings-runtime.js";
 // import { sincronizarCompleto } from "./sync-productos-cateogorias.js";
 import { sincronizarCompletoV2 } from "./sync-productos-categorias.v2.js";
@@ -87,6 +88,7 @@ try {
 }
 
 wepSettingsRuntime.start();
+wepCorrectiveNoticeWorker.start();
 
 duplicateTransferScheduler
   .start()

@@ -385,6 +385,20 @@ async function enviarTemplateEntregaEnReparto(options) {
   return sendWepPayload("enReparto", options, buildEnRepartoTemplatePayload);
 }
 
+export async function enviarTemplateAvisoCorrectivo(options) {
+  return sendWepPayload("correctivo", options, ({ telefono, templateName, templateLanguage, pedidos }) => ({
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to: limpiarTelefonoWhatsapp(telefono),
+    type: "template",
+    template: {
+      name: templateName,
+      language: { code: templateLanguage },
+      components: [{ type: "body", parameters: [{ type: "text", text: pedidos }] }],
+    },
+  }));
+}
+
 export {
   buildProgrammedTemplatePayload,
   buildEnCaminoEtaTemplatePayload,

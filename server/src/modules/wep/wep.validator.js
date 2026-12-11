@@ -1,7 +1,4 @@
-import {
-  WEP_NO_ENTREGA_MOTIVOS,
-  WEP_NO_ENTREGA_OBSERVACION_MAX_LENGTH,
-} from "./wep-non-delivery.constants.js";
+import { WEP_NO_ENTREGA_OBSERVACION_MAX_LENGTH } from "./wep-non-delivery.constants.js";
 import { normalizeWepWhatsappPhone } from "./wep-phone.util.js";
 
 const DATE_ERROR_MESSAGE =
@@ -224,13 +221,13 @@ export function validatePwaEntregaId(value) {
   return validatePositiveIntegerId(value, "id de entrega");
 }
 
-export function validatePwaNoEntregadoBody(body) {
+export async function validatePwaNoEntregadoBody(body, listReasons) {
   const payload =
     body && typeof body === "object" && !Array.isArray(body) ? body : {};
   const motivo =
     typeof payload.motivo === "string" ? payload.motivo.trim() : "";
 
-  if (!WEP_NO_ENTREGA_MOTIVOS.includes(motivo)) {
+  if (!motivo || motivo.length > 100) {
     throw new WepValidationError("El motivo de no entrega no es válido");
   }
 
@@ -251,10 +248,12 @@ export function validatePwaNoEntregadoBody(body) {
     }
   }
 
-  if (motivo === "OTRO" && !observacion) {
-    throw new WepValidationError(
-      "Debe indicar una observación para el motivo OTRO",
-    );
+  const reason = (await listReasons()).find(({ codigo }) => codigo === motivo);
+  if (!reason) {
+    throw new WepValidationError("El motivo de no entrega no es válido");
+  }
+  if (reason.requiereObservacion && !observacion) {
+    throw new WepValidationError(`Debe indicar una observación para el motivo ${reason.nombre}`);
   }
 
   return { motivo, observacion };

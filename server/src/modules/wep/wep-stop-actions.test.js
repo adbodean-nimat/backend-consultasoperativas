@@ -50,7 +50,15 @@ async function postStopAction(
   app.use(express.json());
   app.use(
     "/api/wep",
-    createWepRouter({ stopActionsService: service, wepAuth: testAuth }),
+    createWepRouter({
+      stopActionsService: service,
+      wepAuth: testAuth,
+      pwaRepository: {
+        async listNoDeliveryReasons() {
+          return [{ codigo: "SIN_ACCESO", nombre: "Sin acceso", requiereObservacion: false }];
+        },
+      },
+    }),
   );
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
@@ -654,6 +662,8 @@ test("un destino cacheado no vuelve a geocodificarse", async () => {
   assert.deepEqual(calls[1].metadata, {
     pedidoPrincipal: "883524",
     otrosPedidos: [],
+    correctivoDestino: "5493450000000",
+    correctivoPrueba: null,
     etaMinutosCalculado: 23,
     etaMinutosEnviado: 25,
     distanciaMetros: 12450,
@@ -818,7 +828,7 @@ test("los tres endpoints exponen el contrato de parada y el vehículo autenticad
 
   const delivered = await postStopAction(service, "entregar");
   const notDelivered = await postStopAction(service, "no-entregado", {
-    body: { motivo: "CLIENTE_AUSENTE", observacion: "Sin respuesta" },
+    body: { motivo: "SIN_ACCESO", observacion: "Calle cortada" },
   });
   const notified = await postStopAction(service, "avisar");
 
@@ -834,7 +844,7 @@ test("los tres endpoints exponen el contrato de parada y el vehículo autenticad
       "no-entregado",
       VIAJE_ID,
       GRUPO_ID,
-      { motivo: "CLIENTE_AUSENTE", observacion: "Sin respuesta" },
+      { motivo: "SIN_ACCESO", observacion: "Calle cortada" },
       VEHICULO_ID,
     ],
     ["avisar", VIAJE_ID, GRUPO_ID, VEHICULO_ID],
