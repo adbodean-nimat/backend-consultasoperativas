@@ -97,6 +97,17 @@ export function validarFiltrosRotacionGeneralProductos(query = {}) {
   filters.exhibicion = parseEnum(query, "exhibicion", ["con", "sin"]);
   filters.diasDesde = parseDays(query, "diasDesde");
   filters.diasHasta = parseDays(query, "diasHasta");
+  const ventasDesde = parseDays(query, "ventasDesde");
+  const ventasHasta = parseDays(query, "ventasHasta");
+
+  if (ventasDesde !== null || ventasHasta !== null) {
+    if (ventasDesde === null || ventasHasta === null || ventasDesde > ventasHasta) {
+      throw new RotacionGeneralProductosValidationError(
+        "Ingresá un rango válido para Días más ventas: Desde y Hasta, en ese orden.",
+      );
+    }
+    filters.periodoVentas = { desde: ventasDesde, hasta: ventasHasta };
+  }
 
   if (
     filters.diasDesde !== null &&
@@ -137,7 +148,9 @@ export function filtrarRotacionGeneralProductos(rows, filters) {
     clasificacion8: new Set(filters.clasificacion8),
   };
 
-  return rows.filter((row) => {
+  const resultados = rows.filter((row) => {
+    if (filters.periodoVentas && !(toFiniteNumber(row["Ventas período"]) > 0))
+      return false;
     if (
       selected.compradores.size &&
       !selected.compradores.has(row["Nombre Comprador"])
@@ -197,4 +210,8 @@ export function filtrarRotacionGeneralProductos(rows, filters) {
 
     return true;
   });
+  if (filters.periodoVentas) {
+    resultados.sort((a, b) => b["Ventas período"] - a["Ventas período"]);
+  }
+  return resultados;
 }

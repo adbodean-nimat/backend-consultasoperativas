@@ -2232,7 +2232,9 @@ router.route("/rotaciongeneralproductos").get(async (req, res) => {
   try {
     //const inicio = performance.now();
     const filtros = validarFiltrosRotacionGeneralProductos(req.query);
-    const allRows = await Db.getRotacionGeneralProductos();
+    const { rows: allRows, periodoVentas } = await Db.getRotacionGeneralProductos(
+      filtros.periodoVentas,
+    );
     const rows = filtrarRotacionGeneralProductos(allRows, filtros);
 
     /* console.log({
@@ -2244,6 +2246,7 @@ router.route("/rotaciongeneralproductos").get(async (req, res) => {
       ok: true,
       total: rows.length,
       rows,
+      ...(periodoVentas ? { periodoVentas } : {}),
     });
   } catch (error) {
     if (error instanceof RotacionGeneralProductosValidationError) {

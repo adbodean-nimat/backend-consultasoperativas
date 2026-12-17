@@ -3459,7 +3459,7 @@ ORDER BY
   return getResponse.recordsets;
 }
 
-async function getRotacionGeneralProductos() {
+async function getRotacionGeneralProductos(periodoVentas) {
   const [
     DepExcluidos,
     ArtOmitidos,
@@ -3492,6 +3492,21 @@ async function getRotacionGeneralProductos() {
   };
 
   const parametrosSql = [];
+  if (periodoVentas) {
+    parametrosSql.push(
+      { name: "VentasDesde", type: sql.Int, value: periodoVentas.desde },
+      { name: "VentasHasta", type: sql.Int, value: periodoVentas.hasta },
+    );
+  }
+  const ventasNetasSql = `CASE
+                WHEN msmv.MSMV_TIPO_MSVA = 'RVP' THEN mosd.MOSD_CANT_ING
+                WHEN msmv.MSMV_TIPO_MSVA IN ('dve', 'dvc') THEN -mosd.MOSD_CANT_ING
+                ELSE 0
+            END`;
+  const inicioAnioSql = "DATEADD(DAY, -365, CONVERT(date, GETDATE()))";
+  const periodoVentasSql = periodoVentas
+    ? "DATEDIFF(DAY, most.MOST_FECHA_EMI, @HoyVentas) BETWEEN @VentasDesde AND @VentasHasta"
+    : "";
   const listaParametros = (rows, field, prefix, type) => {
     const placeholders = rows.map((row, index) => {
       const name = `${prefix}${index}`;
@@ -3566,6 +3581,7 @@ async function getRotacionGeneralProductos() {
 
   const query = `SET NOCOUNT ON;
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+${periodoVentas ? "DECLARE @HoyVentas date = CONVERT(date, GETDATE());" : ""}
 
 ;WITH
 Compradores AS
@@ -3774,16 +3790,8 @@ VentasUltimoAnio AS
 (
     SELECT
         a.ARTS_ARTICULO_EMP AS CodigoArticulo,
-        SUM
-        (
-            CASE
-                WHEN msmv.MSMV_TIPO_MSVA = 'RVP'
-                    THEN mosd.MOSD_CANT_ING
-                WHEN msmv.MSMV_TIPO_MSVA IN ('dve', 'dvc')
-                    THEN -mosd.MOSD_CANT_ING
-                ELSE 0
-            END
-        ) AS VentasUltimoAnio
+        SUM(${periodoVentas ? `CASE WHEN most.MOST_FECHA_EMI >= ${inicioAnioSql} THEN ${ventasNetasSql} END` : ventasNetasSql}) AS VentasUltimoAnio
+        ${periodoVentas ? `, SUM(CASE WHEN ${periodoVentasSql} THEN ${ventasNetasSql} END) AS VentasPeriodo` : ""}
     FROM dbo.STOC_MOSD AS mosd
     INNER JOIN dbo.STOC_MSMV AS msmv
         ON msmv.MSMV_MOVSTO_MOST = mosd.MOSD_MOVSTO_MOST
@@ -3791,7 +3799,8 @@ VentasUltimoAnio AS
         ON most.MOST_MOVSTO_MOST = mosd.MOSD_MOVSTO_MOST
     INNER JOIN dbo.STOC_ARTS AS a
         ON a.ARTS_ARTICULO = mosd.MOSD_ARTICULO
-    WHERE most.MOST_FECHA_EMI >= DATEADD(DAY, -365, CONVERT(date, GETDATE()))
+    WHERE most.MOST_FECHA_EMI >= ${inicioAnioSql}
+        ${periodoVentas ? `OR (${periodoVentasSql})` : ""}
     GROUP BY a.ARTS_ARTICULO_EMP
 ),
 DatosBase AS
@@ -3868,6 +3877,7 @@ SELECT
     b.CA08_NOMBRE,
     c.NombreComprador                   AS [Nombre Comprador],
     vua.VentasUltimoAnio                AS [Vtas Ult Año]
+    ${periodoVentas ? ", vua.VentasPeriodo AS [Ventas período]" : ""}
 FROM DatosBase AS b
 CROSS APPLY
 (
@@ -3890,6 +3900,10 @@ LEFT JOIN Compradores AS c
 LEFT JOIN VentasUltimoAnio AS vua
     ON vua.CodigoArticulo = b.CodigoArticulo;
 
+${periodoVentas ? `SELECT
+    CONVERT(char(10), DATEADD(DAY, -@VentasHasta, @HoyVentas), 23) AS desde,
+    CONVERT(char(10), DATEADD(DAY, -@VentasDesde, @HoyVentas), 23) AS hasta;` : ""}
+
 SET TRANSACTION ISOLATION LEVEL READ COMMITTED;`;
 
   let pool = await sql.connect(plataforma);
@@ -3907,7 +3921,7 @@ SET TRANSACTION ISOLATION LEVEL READ COMMITTED;`;
     filas: rows.length,
   }); */
 
-  return rows;
+  return { rows, periodoVentas: getResponse.recordsets?.[1]?.[0] };
 }
 
 async function detectarNuevosProductos() {

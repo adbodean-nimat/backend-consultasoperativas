@@ -22,12 +22,10 @@ const dbSource = await readFile(
   "utf8",
 );
 
+const endpointStart = apiSource.indexOf('router.route("/rotaciongeneralproductos")');
 const endpointSource = apiSource.slice(
-  apiSource.indexOf('router.route("/rotaciongeneralproductos")'),
-  apiSource.indexOf(
-    "const httpPort",
-    apiSource.indexOf("rotaciongeneralproductos"),
-  ),
+  endpointStart,
+  apiSource.indexOf("\nrouter.use(", endpointStart),
 );
 const operationSource = dbSource.slice(
   dbSource.indexOf("async function getRotacionGeneralProductos("),
@@ -67,7 +65,7 @@ test("GET /api/rotaciongeneralproductos conserva el contrato y oculta errores in
     endpointSource,
     /validarFiltrosRotacionGeneralProductos\(req\.query\)/,
   );
-  assert.match(endpointSource, /getRotacionGeneralProductos\(\)/);
+  assert.match(endpointSource, /getRotacionGeneralProductos\(\s*filtros\.periodoVentas,?\s*\)/);
   assert.match(
     endpointSource,
     /filtrarRotacionGeneralProductos\(allRows, filtros\)/,
@@ -97,6 +95,17 @@ test("la configuración usa parámetros SQL individuales y no OPENJSON", () => {
   assert.match(operationSource, /VALUES[\s\S]*\$\{compradoresSql\}/);
   assert.doesNotMatch(operationSource, /OPENJSON\(/);
   assert.doesNotMatch(operationSource, /JSON\.stringify\(/);
+});
+
+test("valida ambos extremos y ordena por unidades netas positivas del período", () => {
+  const filtros = validarFiltrosRotacionGeneralProductos({ ventasDesde: "30", ventasHasta: "90" });
+  assert.deepEqual(filtros.periodoVentas, { desde: 30, hasta: 90 });
+  for (const query of [{ ventasDesde: "30" }, { ventasDesde: "90", ventasHasta: "30" }]) {
+    assert.throws(() => validarFiltrosRotacionGeneralProductos(query), RotacionGeneralProductosValidationError);
+  }
+  const rows = [{ "Ventas período": 2 }, { "Ventas período": 0 }, { "Ventas período": 14 }, {}, { "Ventas período": -3 }];
+  assert.deepEqual(filtrarRotacionGeneralProductos(rows, filtros), [rows[2], rows[0]]);
+  assert.match(operationSource, /BETWEEN @VentasDesde AND @VentasHasta/);
 });
 
 test("las listas vacías preservan la semántica de IN y NOT IN", () => {
@@ -262,7 +271,7 @@ test("el resultado ausente de SQL Server se normaliza a una lista vacía", () =>
     operationSource,
     /const rows = getResponse\.recordset \|\| \[\];/,
   );
-  assert.match(operationSource, /return rows;/);
+  assert.match(operationSource, /return \{ rows, periodoVentas: getResponse\.recordsets/);
 });
 
 test("la configuración publica exactamente los siete recursos PostgreSQL", () => {
@@ -281,7 +290,7 @@ test("la configuración publica exactamente los siete recursos PostgreSQL", () =
     150,
   );
   assert.match(
-    endpointSource,
+    apiSource,
     /router\.use\([\s\S]*"\/rotaciongeneralproductos\/configuracion"[\s\S]*rotacionProductosConfigRouter/,
   );
 });

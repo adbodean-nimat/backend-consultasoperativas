@@ -1567,12 +1567,15 @@ const deleteCategoriasWeb = (request, response) => {
 
 // Tabla Articulos Web
 const getArticulosWeb = (request, response) => {
-  pool.query("SELECT * FROM public.articulos", (error, results) => {
-    if (error) {
-      throw error;
-    }
-    response.status(200).json(results.rows);
-  });
+  pool.query(
+    "SELECT * FROM public.articulos ORDER BY id DESC",
+    (error, results) => {
+      if (error) {
+        throw error;
+      }
+      response.status(200).json(results.rows);
+    },
+  );
 };
 
 const getArticulosWeb2 = async (req, res, next) => {
@@ -1750,12 +1753,24 @@ async function UpdateActualizacionWebNow2(id) {
 
 const UpdateActualizacionWebCron = (request, response) => {
   const id = parseInt(request.params.id);
-  const { actualizacion_cron_lunesaviernes, actualizacion_cron_sabados } =
-    request.body;
+  const {
+    actualizacion_automatica,
+    actualizacion_cron_lunesaviernes,
+    actualizacion_cron_sabados,
+    actualizacion_automatica_productos_nuevos,
+    actualizacion_cron_productos_nuevos,
+  } = request.body;
 
   pool.query(
-    "UPDATE public.actualizacion_web SET id = $1, actualizacion_cron_lunesaviernes = $2, actualizacion_cron_sabados = $3 WHERE id = $1;",
-    [id, actualizacion_cron_lunesaviernes, actualizacion_cron_sabados],
+    "UPDATE public.actualizacion_web SET id = $1, actualizacion_automatica = $2, actualizacion_cron_lunesaviernes = $3, actualizacion_cron_sabados = $4, actualizacion_automatica_productos_nuevos = $5, actualizacion_cron_productos_nuevos = $6 WHERE id = $1;",
+    [
+      id,
+      actualizacion_automatica,
+      actualizacion_cron_lunesaviernes,
+      actualizacion_cron_sabados,
+      actualizacion_automatica_productos_nuevos,
+      actualizacion_cron_productos_nuevos,
+    ],
     (error, results) => {
       if (error) {
         throw error;

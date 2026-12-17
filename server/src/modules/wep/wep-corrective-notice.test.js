@@ -19,7 +19,7 @@ test("encola únicamente correcciones de avisos previos confirmados y deduplica 
   }
 });
 
-function setup({ testRouting = { enabled: false }, phoneTest = null, send } = {}) {
+function setup({ testRouting = { enabled: false }, phoneTest = null, pedidos = "102, 99, 101", send } = {}) {
   const calls = [];
   let claimed = false;
   const worker = new WepCorrectiveNoticeWorker({
@@ -28,7 +28,7 @@ function setup({ testRouting = { enabled: false }, phoneTest = null, send } = {}
         calls.push({ sql, params });
         if (!sql.includes("SKIP LOCKED") || claimed) return { rows: [] };
         claimed = true;
-        return { rows: [{ id: "1", telefono: "5491112345678", telefono_prueba: phoneTest, pedidos: "101, 102", intentos: 1 }] };
+        return { rows: [{ id: "1", telefono: "5491112345678", telefono_prueba: phoneTest, pedidos, intentos: 1 }] };
       },
     },
     settings: { async runtime() { return { config: { meta: { testRouting } } }; } },
@@ -45,7 +45,7 @@ test("envía al destinatario original una sola vez y registra el ID de Meta", as
   } });
   await worker.processNext();
   await worker.processNext();
-  assert.deepEqual(sent, [{ telefono: "5491112345678", pedidos: "101, 102" }]);
+  assert.deepEqual(sent, [{ telefono: "5491112345678", pedidoPrincipal: "99" }]);
   assert.ok(calls.some(({ sql, params }) => sql.includes("estado = 'ENVIADO'") && params[1] === "wamid.fake"));
 });
 
@@ -61,6 +61,15 @@ for (const [name, error, expected] of [
     assert.equal(calls.at(-1).params[1], expected);
   });
 }
+
+test("registra error sin enviar cuando la cola no tiene un número de pedido válido", async () => {
+  const { worker, calls } = setup({
+    pedidos: "sin número",
+    send: async () => assert.fail("No se debe enviar una corrección sin pedido"),
+  });
+  await worker.processNext();
+  assert.deepEqual(calls.at(-1).params, ["1", "ERROR", "PEDIDO_NO_DISPONIBLE"]);
+});
 
 test("no envía si cambió el modo de prueba desde el aviso original", async () => {
   const { worker, calls } = setup({

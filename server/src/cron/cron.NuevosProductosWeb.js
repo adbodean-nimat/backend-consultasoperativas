@@ -2,11 +2,16 @@ import dotenv from "dotenv";
 dotenv.config();
 import cron from "node-cron";
 import { detectNewProducts } from "../services/NuevosProductosWeb.service.js";
+import Pg from "../../dboperacion_pg.js";
+
+const getAutomaticaWeb = await Pg.getActualizacionWeb2();
 
 const DETECT_NEW_PRODUCTS_CRON_SPEC =
-  process.env.DETECT_NEW_PRODUCTS_CRON_SPEC || "0 */1 * * *";
+  getAutomaticaWeb[0].actualizacion_cron_productos_nuevos ||
+  process.env.DETECT_NEW_PRODUCTS_CRON_SPEC;
 const DETECT_NEW_PRODUCTS_ENABLED =
-  process.env.DETECT_NEW_PRODUCTS_ENABLED === "true";
+  getAutomaticaWeb[0].actualizacion_automatica_productos_nuevos ||
+  process.env.DETECT_NEW_PRODUCTS_ENABLED;
 
 const task = DETECT_NEW_PRODUCTS_ENABLED
   ? cron.createTask(

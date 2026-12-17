@@ -1,6 +1,7 @@
 import wepPostgresPool from "./wep-postgres.js";
 import wepSettings from "./wep-settings.service.js";
 import { testRecipient, withNotificationRouting } from "./wep-notification-context.js";
+import { requireStopOrder, resolveStopOrders } from "./wep-stop-orders.util.js";
 import { enviarTemplateAvisoCorrectivo } from "../../services/whatsapp.service.js";
 
 export function correctiveNoticeEnabled(env = process.env) {
@@ -70,21 +71,26 @@ export class WepCorrectiveNoticeWorker {
 
     let sent;
     try {
+      const { pedidoPrincipal } = resolveStopOrders(
+        (job.pedidos ?? "").split(",").map((numero) => ({ nota_pedido_numero: numero })),
+      );
+      const pedido = requireStopOrder(pedidoPrincipal);
       sent = await withNotificationRouting(this.settings, () => {
         if (testRecipient() !== job.telefono_prueba) {
           throw Object.assign(new Error("Cambió el destinatario de prueba"), { code: "WEP_TEST_MODE_CHANGED" });
         }
-        return this.send({ telefono: job.telefono, pedidos: job.pedidos });
+        return this.send({ telefono: job.telefono, pedidoPrincipal: pedido });
       });
       if (!sent?.messageId) throw new Error("Meta no confirmó el envío");
     } catch (error) {
       const status = Number(error.status);
       const configuration = ["WEP_WHATSAPP_PAUSED", "WEP_META_NOT_CONFIGURED",
         "WEP_TEST_MODE_CHANGED", "WEP_TEST_PHONE_INVALID"].includes(error.code);
+      const invalidOrder = error.code === "PEDIDO_NO_DISPONIBLE";
       const rejected = status >= 400 && status < 500 && status !== 408;
       const state = (configuration || status === 429) && job.intentos < 5 ? "PENDIENTE"
-        : configuration || rejected ? "ERROR" : "INCIERTO";
-      const code = configuration ? error.code : rejected ? `META_HTTP_${status}` : "ENVIO_SIN_CONFIRMAR";
+        : configuration || rejected || invalidOrder ? "ERROR" : "INCIERTO";
+      const code = configuration || invalidOrder ? error.code : rejected ? `META_HTTP_${status}` : "ENVIO_SIN_CONFIRMAR";
       await this.pool.query(`UPDATE public.wep_avisos_correctivos
         SET estado = $2, error_codigo = $3, actualizado_at = NOW(),
             proximo_intento_at = NOW() + INTERVAL '2 minutes'
